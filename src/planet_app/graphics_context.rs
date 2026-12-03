@@ -32,6 +32,10 @@ pub struct GraphicsContext {
 }
 
 impl GraphicsContext {
+    pub fn allocator(&self) -> &vk_mem::Allocator {
+        &self.allocator
+    }
+
     pub fn graphics_queue(&self) -> &vk::Queue {
         &self.graphics_queue
     }
@@ -50,6 +54,10 @@ impl GraphicsContext {
     
     pub fn depth_image(&self) -> &vk::Image {
         &self.depth_image
+    }
+    
+    pub fn depth_image_allocation(&self) -> vk_mem::Allocation {
+        self.depth_image_allocation
     }
     
     pub fn depth_image_view(&self) -> &vk::ImageView {
@@ -253,7 +261,7 @@ impl GraphicsContext {
         }
     }
     
-    pub fn create_basic_graphics_pipeline(&self, vertex_shader_module: vk::ShaderModule, fragment_shader_module: vk::ShaderModule) -> vk::Pipeline {
+    pub fn create_basic_graphics_pipeline(&self, vertex_shader_module: vk::ShaderModule, fragment_shader_module: vk::ShaderModule) -> (vk::Pipeline, vk::PipelineLayout) {
         unsafe {
             let push_constant_ranges = [
                 vk::PushConstantRange::default()
@@ -338,7 +346,29 @@ impl GraphicsContext {
                     .push_next(&mut rendering_create_info),
             ];
             
-            *self.device.create_graphics_pipelines(vk::PipelineCache::null(), &graphics_pipeline_create_infos, None).unwrap().first().unwrap()
+            (*self.device.create_graphics_pipelines(vk::PipelineCache::null(), &graphics_pipeline_create_infos, None).unwrap().first().unwrap(), pipeline_layout)
+        }
+    }
+    
+    pub fn destroy(&mut self) {
+        unsafe {
+            self.allocator.destroy_image(self.depth_image, &mut self.depth_image_allocation);
+            
+            self.device.destroy_command_pool(self.command_pool, None);
+            
+            for image_view in self.swapchain_image_views.iter().chain([&self.depth_image_view]) {
+                self.device.destroy_image_view(*image_view, None);
+            }
+            
+            let swapchain_device = khr::swapchain::Device::new(&self.instance, &self.device);
+            swapchain_device.destroy_swapchain(self.swapchain, None);
+            
+            self.device.destroy_device(None);
+            
+            let surface_instance = khr::surface::Instance::new(&self.entry, &self.instance);
+            surface_instance.destroy_surface(self.surface, None);
+            
+            self.instance.destroy_instance(None);
         }
     }
     

@@ -13,7 +13,10 @@ pub struct PlanetApp {
     semaphores: Option<Vec<vk::Semaphore>>,
     image_aqcuired_semaphore: Option<vk::Semaphore>,
     command_buffer: Option<vk::CommandBuffer>,
+    vertex_shader_module: Option<vk::ShaderModule>,
+    fragment_shader_module: Option<vk::ShaderModule>,
     graphics_pipeline: Option<vk::Pipeline>,
+    pipeline_layout: Option<vk::PipelineLayout>,
 }
 
 impl Default for PlanetApp {
@@ -31,7 +34,10 @@ impl PlanetApp {
             semaphores: None,
             image_aqcuired_semaphore: None,
             command_buffer: None,
+            vertex_shader_module: None,
+            fragment_shader_module: None,
             graphics_pipeline: None,
+            pipeline_layout: None,
         }
     }
 }
@@ -61,10 +67,12 @@ impl ApplicationHandler for PlanetApp {
         self.semaphores = Some(context.swapchain_images().iter().map(|_| { context.create_semaphore() }).collect());
         self.command_buffer = Some(context.create_command_buffer());
         
-        let vertex_shader_module = context.create_shader_module_from_file(ShaderKind::Vertex, "vert.glsl");
-        let fragment_shader_module = context.create_shader_module_from_file(ShaderKind::Fragment, "frag.glsl");
+        self.vertex_shader_module = Some(context.create_shader_module_from_file(ShaderKind::Vertex, "vert.glsl"));
+        self.fragment_shader_module = Some(context.create_shader_module_from_file(ShaderKind::Fragment, "frag.glsl"));
         
-        self.graphics_pipeline = Some(context.create_basic_graphics_pipeline(vertex_shader_module, fragment_shader_module));
+        let (graphics_pipeline, pipeline_layout) = context.create_basic_graphics_pipeline(self.vertex_shader_module.unwrap(), self.fragment_shader_module.unwrap());
+        self.graphics_pipeline = Some(graphics_pipeline);
+        self.pipeline_layout = Some(pipeline_layout);
         
         self.graphics_context = Some(context);
         window.set_visible(true);
@@ -74,9 +82,30 @@ impl ApplicationHandler for PlanetApp {
     {
         match event {
             WindowEvent::CloseRequested => {
+                unsafe {
+                    let context = self.graphics_context.as_mut().unwrap();
+                    let device = context.device();
+                    
+                    device.device_wait_idle().unwrap();
+                    device.destroy_fence(self.fence.unwrap(), None);
+                    device.destroy_semaphore(self.image_aqcuired_semaphore.unwrap(), None);
+                    for semaphore in self.semaphores.as_ref().unwrap() {
+                        device.destroy_semaphore(*semaphore, None);
+                    }
+                    
+                    device.destroy_shader_module(self.vertex_shader_module.unwrap(), None);
+                    device.destroy_shader_module(self.fragment_shader_module.unwrap(), None);
+                    device.destroy_pipeline_layout(self.pipeline_layout.unwrap(), None);
+                    device.destroy_pipeline(self.graphics_pipeline.unwrap(), None);
+                    
+                    context.destroy();
+                }
+                
                 event_loop.exit();
             },
             WindowEvent::RedrawRequested => {
+                if event_loop.exiting() { return; }
+            
                 unsafe {
                     let window = self.window.as_ref().unwrap();
                 
