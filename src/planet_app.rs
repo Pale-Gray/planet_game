@@ -1,18 +1,19 @@
 mod graphics_context;
-
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
+use ash::{khr, vk};
 use shaderc::ShaderKind;
-use vulkano::{VulkanObject, command_buffer::{RenderingAttachmentInfo, RenderingInfo}, format::ClearValue, image::{ImageAspects, ImageLayout}, pipeline::{GraphicsPipeline, graphics::viewport::{Scissor, Viewport}}, render_pass::{AttachmentLoadOp, AttachmentStoreOp}, swapchain::{AcquireNextImageInfo, PresentInfo, SemaphorePresentInfo, SwapchainPresentInfo}, sync::{DependencyInfo, fence::Fence, semaphore::Semaphore}};
 use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::ActiveEventLoop, window::{Window, WindowId}};
+
 use crate::planet_app::graphics_context::GraphicsContext;
 
 pub struct PlanetApp {
-    window: Option<Arc<Window>>,
+    window: Option<Window>,
     graphics_context: Option<GraphicsContext>,
-    graphics_pipeline: Option<Arc<GraphicsPipeline>>,
-    fence: Option<Arc<Fence>>,
-    semaphores: Option<Vec<Arc<Semaphore>>>,
-    image_acquired_semaphore: Option<Arc<Semaphore>>,
+    fence: Option<vk::Fence>,
+    semaphores: Option<Vec<vk::Semaphore>>,
+    image_aqcuired_semaphore: Option<vk::Semaphore>,
+    command_buffer: Option<vk::CommandBuffer>,
+    graphics_pipeline: Option<vk::Pipeline>,
 }
 
 impl Default for PlanetApp {
@@ -26,10 +27,11 @@ impl PlanetApp {
         Self {
             window: None,
             graphics_context: None,
-            graphics_pipeline: None,
             fence: None,
             semaphores: None,
-            image_acquired_semaphore: None,
+            image_aqcuired_semaphore: None,
+            command_buffer: None,
+            graphics_pipeline: None,
         }
     }
 }
@@ -46,24 +48,25 @@ impl ApplicationHandler for PlanetApp {
             .with_visible(false)
             .with_resizable(true)
             .with_inner_size(window_size)
-            .with_position(window_position);
+            .with_position(window_position)
+            .with_title("Planet");
             
-        self.window = Some(Arc::new(event_loop.create_window(window_attributes).unwrap()));
-        
-        // init stuff
-        self.graphics_context = Some(GraphicsContext::new(self.window.as_mut().unwrap().clone()));
-        let graphics_context = self.graphics_context.as_ref().unwrap();
-        
-        let vertex_shader_module = graphics_context.create_shader_module(ShaderKind::Vertex, "vert.glsl");
-        let fragment_shader_module = graphics_context.create_shader_module(ShaderKind::Fragment, "frag.glsl");
-        
-        self.graphics_pipeline = Some(graphics_context.create_graphics_pipeline(vertex_shader_module, fragment_shader_module));
-        let context = self.graphics_context.as_ref().unwrap();
-        self.fence = Some(context.create_fence(true));
-        self.semaphores = Some((0..context.swapchain().image_count()).map(|_| context.create_semaphore()).collect());
-        self.image_acquired_semaphore = Some(context.create_semaphore());        
-        // center window to primary monitor
+        self.window = Some(event_loop.create_window(window_attributes).unwrap());
         let window = self.window.as_ref().unwrap();
+        
+        let context = GraphicsContext::create_from_window(window);
+        
+        self.fence = Some(context.create_fence(true));
+        self.image_aqcuired_semaphore = Some(context.create_semaphore());
+        self.semaphores = Some(context.swapchain_images().iter().map(|_| { context.create_semaphore() }).collect());
+        self.command_buffer = Some(context.create_command_buffer());
+        
+        let vertex_shader_module = context.create_shader_module_from_file(ShaderKind::Vertex, "vert.glsl");
+        let fragment_shader_module = context.create_shader_module_from_file(ShaderKind::Fragment, "frag.glsl");
+        
+        self.graphics_pipeline = Some(context.create_basic_graphics_pipeline(vertex_shader_module, fragment_shader_module));
+        
+        self.graphics_context = Some(context);
         window.set_visible(true);
     }
 
@@ -74,97 +77,144 @@ impl ApplicationHandler for PlanetApp {
                 event_loop.exit();
             },
             WindowEvent::RedrawRequested => {
-                let window = self.window.as_ref().unwrap();
-            
                 unsafe {
-                    let context = self.graphics_context.as_mut().unwrap();
+                    let window = self.window.as_ref().unwrap();
                 
-                    self.fence.as_ref().unwrap().wait(Some(Duration::MAX)).unwrap();
-                    self.fence.as_ref().unwrap().reset().unwrap();
+                    let context = self.graphics_context.as_ref().unwrap();
+                    let device = context.device();
                     
-                    let acquired_image = context.swapchain().acquire_next_image(&AcquireNextImageInfo {
-                        semaphore: Some(self.image_acquired_semaphore.as_ref().unwrap().clone()),
-                        timeout: None,
-                        ..Default::default()
-                    }).unwrap();
+                    device.wait_for_fences(&[self.fence.unwrap()], true, u64::MAX).unwrap();
+                    device.reset_fences(&[self.fence.unwrap()]).unwrap();
                     
-                    let mut recording_command_buffer = context.create_recording_command_buffer();
-                    recording_command_buffer
-                        .pipeline_barrier(&DependencyInfo {
-                            image_memory_barriers: [
-                                context.general_image_memory_barrier(context.swapchain_image(acquired_image.image_index), ImageLayout::Undefined, ImageLayout::ColorAttachmentOptimal, ImageAspects::COLOR),
-                                context.general_image_memory_barrier(context.depth_image(), ImageLayout::Undefined, ImageLayout::DepthAttachmentOptimal, ImageAspects::DEPTH),
-                            ].into_iter().collect(),
-                            ..Default::default()
-                        }).unwrap()
-                        .begin_rendering(&RenderingInfo {
-                            render_area_extent: [window.inner_size().width, window.inner_size().height],
-                            layer_count: 1,
-                            color_attachments: vec![Some(RenderingAttachmentInfo {
-                                load_op: AttachmentLoadOp::Clear,
-                                store_op: AttachmentStoreOp::Store,
-                                clear_value: Some(ClearValue::Float([0.5, 0.1, 0.75, 1.0])),
-                                ..RenderingAttachmentInfo::image_view(context.swapchain_image_view(acquired_image.image_index))
-                            })],
-                            depth_attachment: Some(RenderingAttachmentInfo {
-                                load_op: AttachmentLoadOp::Clear,
-                                store_op: AttachmentStoreOp::DontCare,
-                                clear_value: Some(ClearValue::Depth(1.0)),
-                                ..RenderingAttachmentInfo::image_view(context.depth_image_view())
+                    let swapchain_device = khr::swapchain::Device::new(context.instance(), device);
+                    let (image_index, _) = swapchain_device.acquire_next_image(*context.swapchain(), u64::MAX, self.image_aqcuired_semaphore.unwrap(), vk::Fence::null()).unwrap();
+                    
+                    let command_buffer = self.command_buffer.unwrap();
+                    device.reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty()).unwrap();
+                    
+                    let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
+                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+                    
+                    device.begin_command_buffer(command_buffer, &command_buffer_begin_info).unwrap();
+                    
+                    let image_memory_barriers = [
+                        context.create_general_image_memory_barrier(*context.swapchain_images().get(image_index as usize).unwrap(), vk::ImageAspectFlags::COLOR, vk::ImageLayout::UNDEFINED, vk::ImageLayout::ATTACHMENT_OPTIMAL),
+                        context.create_general_image_memory_barrier(*context.depth_image(), vk::ImageAspectFlags::DEPTH, vk::ImageLayout::UNDEFINED, vk::ImageLayout::ATTACHMENT_OPTIMAL),
+                    ];
+                    
+                    let dependency_info = vk::DependencyInfo::default()
+                        .image_memory_barriers(&image_memory_barriers);
+                    
+                    device.cmd_pipeline_barrier2(command_buffer, &dependency_info);
+                    
+                    let color_attachment_infos = [
+                        vk::RenderingAttachmentInfo::default()
+                            .image_view(*context.swapchain_image_views().get(image_index as usize).unwrap())
+                            .image_layout(vk::ImageLayout::ATTACHMENT_OPTIMAL)
+                            .load_op(vk::AttachmentLoadOp::CLEAR)
+                            .store_op(vk::AttachmentStoreOp::STORE)
+                            .clear_value(vk::ClearValue {
+                                color: vk::ClearColorValue {
+                                    float32: [0.25, 0.1, 0.5, 1.0]
+                                }
                             }),
-                            ..Default::default()
-                        }).unwrap()
-                        .set_viewport(0, &[Viewport {
-                            extent: [window.inner_size().width as f32, window.inner_size().height as f32],
-                            offset: [0.0, 0.0],
-                            depth_range: 0.0..=1.0,
-                        }]).unwrap()
-                        .set_scissor(0, &[Scissor {
-                            extent: [window.inner_size().width, window.inner_size().height],
-                            offset: [0, 0],
-                        }]).unwrap()
-                        .bind_pipeline_graphics(&self.graphics_pipeline.as_ref().unwrap().clone()).unwrap()
-                        .end_rendering().unwrap()
-                        .pipeline_barrier(&DependencyInfo {
-                            image_memory_barriers: [
-                                context.general_image_memory_barrier(context.swapchain_image(acquired_image.image_index), ImageLayout::ColorAttachmentOptimal, ImageLayout::PresentSrc, ImageAspects::COLOR),
-                            ].into_iter().collect(),
-                            ..Default::default()
-                        }).unwrap();
+                    ];
                     
-                    let command_buffer = recording_command_buffer.end().unwrap();
+                    let depth_attachment_info = vk::RenderingAttachmentInfo::default()
+                        .image_view(*context.depth_image_view())
+                        .image_layout(vk::ImageLayout::ATTACHMENT_OPTIMAL)
+                        .load_op(vk::AttachmentLoadOp::CLEAR)
+                        .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                        .clear_value(vk::ClearValue {
+                            depth_stencil: vk::ClearDepthStencilValue {
+                                depth: 1.0,
+                                stencil: 0,
+                            }
+                        });
                     
-                    context.graphics_queue().clone().with(|mut queue| {
-                        let semaphore_submit_infos = [ash::vk::SemaphoreSubmitInfo::default()
-                            .semaphore(self.image_acquired_semaphore.as_ref().unwrap().clone().handle())
-                            .stage_mask(ash::vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                        ];
-                        
-                        let command_buffer_infos = [ash::vk::CommandBufferSubmitInfo::default()
-                            .command_buffer(command_buffer.handle())
-                        ];
-                        
-                        let signal_semaphore_infos = [ash::vk::SemaphoreSubmitInfo::default()
-                            .semaphore(self.semaphores.as_ref().unwrap().get(acquired_image.image_index as usize).as_ref().unwrap().handle())
-                            .stage_mask(ash::vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                        ];
-                        
-                        let submit_info = ash::vk::SubmitInfo2::default()
-                            .wait_semaphore_infos(&semaphore_submit_infos)
-                            .command_buffer_infos(&command_buffer_infos)
-                            .signal_semaphore_infos(&signal_semaphore_infos);
-                        
-                        (context.device().clone().fns().v1_3.queue_submit2)(context.graphics_queue().clone().handle(), 1, &raw const submit_info, self.fence.as_ref().unwrap().handle()).result().unwrap();
-                        
-                        queue.present(&PresentInfo {
-                            wait_semaphores: vec![SemaphorePresentInfo::new(self.semaphores.as_ref().unwrap().get(acquired_image.image_index as usize).unwrap().clone())],
-                            swapchain_infos: vec![SwapchainPresentInfo::swapchain_image_index(context.swapchain().clone(), acquired_image.image_index)],
-                            ..Default::default()
-                        }).unwrap().next().unwrap().unwrap()
-                    });
+                    let rendering_info = vk::RenderingInfo::default()
+                        .render_area(vk::Rect2D::default()
+                            .extent(vk::Extent2D::default()
+                                .width(window.inner_size().width)
+                                .height(window.inner_size().height)))
+                        .layer_count(1)
+                        .color_attachments(&color_attachment_infos)
+                        .depth_attachment(&depth_attachment_info);
+                    
+                    device.cmd_begin_rendering(command_buffer, &rendering_info);
+                    
+                    let viewports = [
+                        vk::Viewport::default()
+                            .width(window.inner_size().width as f32)
+                            .height(window.inner_size().height as f32)
+                            .min_depth(0.0)
+                            .max_depth(1.0)
+                    ];
+                    
+                    device.cmd_set_viewport(command_buffer, 0, &viewports);
+                    
+                    let scissors = [
+                        vk::Rect2D::default()
+                            .extent(vk::Extent2D::default()
+                                .width(window.inner_size().width)
+                                .height(window.inner_size().height)
+                            ),
+                    ];
+                    
+                    device.cmd_set_scissor(command_buffer, 0, &scissors);
+                    
+                    device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, self.graphics_pipeline.unwrap());
+                    device.cmd_end_rendering(command_buffer);
+                    
+                    let image_memory_barriers = [
+                        context.create_general_image_memory_barrier(*context.swapchain_images().get(image_index as usize).unwrap(), vk::ImageAspectFlags::COLOR, vk::ImageLayout::ATTACHMENT_OPTIMAL, vk::ImageLayout::PRESENT_SRC_KHR),
+                    ];
+                    
+                    let dependency_info = vk::DependencyInfo::default()
+                        .image_memory_barriers(&image_memory_barriers);
+                    
+                    device.cmd_pipeline_barrier2(command_buffer, &dependency_info);
+                    device.end_command_buffer(command_buffer).unwrap();
+                    
+                    let wait_semaphore_infos = [
+                        vk::SemaphoreSubmitInfo::default()
+                            .semaphore(self.image_aqcuired_semaphore.unwrap())
+                            .stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    ];
+                    
+                    let command_buffer_submit_infos = [
+                        vk::CommandBufferSubmitInfo::default()
+                            .command_buffer(command_buffer)
+                    ];
+                    
+                    let signal_semaphore_infos = [
+                        vk::SemaphoreSubmitInfo::default()
+                            .semaphore(*self.semaphores.as_ref().unwrap().get(image_index as usize).unwrap())
+                            .stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    ];
+                    
+                    let submit_infos = [
+                        vk::SubmitInfo2::default()
+                            .wait_semaphore_infos(&wait_semaphore_infos)
+                            .command_buffer_infos(&command_buffer_submit_infos)
+                            .signal_semaphore_infos(&signal_semaphore_infos),
+                    ];
+                    
+                    device.queue_submit2(*context.graphics_queue(), &submit_infos, *self.fence.as_ref().unwrap()).unwrap();
+                    
+                    let wait_semaphores = [*self.semaphores.as_ref().unwrap().get(image_index as usize).unwrap()];
+                    let swapchains = [*context.swapchain()];
+                    let image_indices = [image_index];
+                    
+                    let present_info = vk::PresentInfoKHR::default()
+                        .wait_semaphores(&wait_semaphores)
+                        .swapchains(&swapchains)
+                        .image_indices(&image_indices);
+                    
+                    swapchain_device.queue_present(*context.graphics_queue(), &present_info).unwrap();
+                    
+                    window.request_redraw();
                 }
-                
-                window.request_redraw();
             },
             WindowEvent::KeyboardInput { device_id: _, event, is_synthetic: _ } => {
                 println!("{:?} was {:?}", event.physical_key, event.state);
