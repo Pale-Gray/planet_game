@@ -5,7 +5,6 @@ use std::io::Read;
 use ash::Entry;
 use ash::khr;
 use ash::vk;
-use ash::vk::SwapchainCreateInfoKHR;
 use vk_mem::Alloc;
 use winit::raw_window_handle::HasDisplayHandle;
 use winit::raw_window_handle::HasWindowHandle;

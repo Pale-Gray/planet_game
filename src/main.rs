@@ -1,4 +1,5 @@
 mod planet_app;
+mod rendering;
 
 use winit::event_loop::{EventLoop, ControlFlow};
 use planet_app::PlanetApp;
