@@ -2,53 +2,53 @@ use std::sync::Arc;
 
 use ash::vk;
 
-use crate::rendering::vulkan::Image;
+use crate::rendering::{Context, vulkan::Image};
 
 pub struct ImageView {
-    device: Arc<ash::Device>,
+    context: Arc<Context>,
     handle: vk::ImageView,
-    aspect_mask: vk::ImageAspectFlags,
-    image: Arc<Image>,
+    subresource_range: vk::ImageSubresourceRange,
 }
 
 impl Drop for ImageView {
     fn drop(&mut self) {
+        println!("dropping image view");
+        
         unsafe {
-            self.device.destroy_image_view(self.handle, None);
+            self.context.device().destroy_image_view(self.handle, None);
         }
     }
 }
 
 impl ImageView {
-    pub fn new(image: Arc<Image>, device: Arc<ash::Device>) -> Result<Arc<Self>, vk::Result> {
+    pub fn new(context: Arc<Context>, image: &Arc<Image>) -> Result<Arc<Self>, vk::Result> {
         unsafe {
-            let aspect_mask = aspect_mask_from_format(image.format());
-            
+            let subresource_range = vk::ImageSubresourceRange::default()
+                .aspect_mask(aspect_mask_from_format(*image.format()))
+                .level_count(image.mip_levels())
+                .layer_count(image.layer_count());
+        
             let image_view_create_info = vk::ImageViewCreateInfo::default()
                 .image(*image.handle())
                 .view_type(vk::ImageViewType::TYPE_2D)
                 .format(*image.format())
-                .subresource_range(vk::ImageSubresourceRange::default()
-                    .aspect_mask(aspect_mask)
-                    .level_count(image.level_count())
-                    .layer_count(image.layer_count()));
+                .subresource_range(subresource_range);
             
-            let handle = device.create_image_view(&image_view_create_info, None)?;
+            let handle = context.device().create_image_view(&image_view_create_info, None)?;
             
             Ok(Arc::new(Self {
-                device,
+                context,
                 handle,
-                aspect_mask,
-                image,
+                subresource_range,
             }))
         }
     }
 }
 
-fn aspect_mask_from_format(format: &vk::Format) -> vk::ImageAspectFlags {
-    match *format {
-        vk::Format::D32_SFLOAT | vk::Format::D16_UNORM => vk::ImageAspectFlags::DEPTH,
+fn aspect_mask_from_format(format: vk::Format) -> vk::ImageAspectFlags {
+    match format {
         vk::Format::D32_SFLOAT_S8_UINT | vk::Format::D16_UNORM_S8_UINT => vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
+        vk::Format::D32_SFLOAT | vk::Format::D16_UNORM => vk::ImageAspectFlags::DEPTH,
         vk::Format::S8_UINT => vk::ImageAspectFlags::STENCIL,
         _ => vk::ImageAspectFlags::COLOR,
     }

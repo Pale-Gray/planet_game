@@ -3,52 +3,49 @@ use std::sync::Arc;
 use ash::vk;
 use vk_mem::Alloc;
 
+use crate::rendering::Context;
+
 pub struct Image {
-    device: Arc<ash::Device>,
-    allocator: Arc<vk_mem::Allocator>,
-    handle: vk::Image,
+    context: Option<Arc<Context>>,
     allocation: Option<vk_mem::Allocation>,
+    handle: vk::Image,
     format: vk::Format,
-    level_count: u32,
+    usage: vk::ImageUsageFlags,
+    mip_levels: u32,
     layer_count: u32,
-    // TODO: maybe just put in the create info in here?
 }
 
 impl Drop for Image {
     fn drop(&mut self) {
+        println!("dropping image");
+        
         unsafe {
-            if let Some(mut allocation) = self.allocation {
-                self.allocator.destroy_image(self.handle, &mut allocation);
+            if let Some(context) = &self.context {
+                if let Some(mut allocation) = self.allocation {
+                    context.allocator().destroy_image(self.handle, &mut allocation);
+                }
             }
         }
     }
 }
 
 impl Image {
-    pub fn new(device: Arc<ash::Device>, allocator: Arc<vk_mem::Allocator>, width: u32, height: u32, depth: u32, format: vk::Format) -> Result<Arc<Self>, vk::Result> {
+    pub fn new(context: Arc<Context>, format: vk::Format, width: u32, height: u32) -> Result<Arc<Self>, vk::Result> {
         unsafe {
+            let usage = image_usage_from_format(format) | vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
+        
             let image_create_info = vk::ImageCreateInfo::default()
-            .image_type(if depth > 1 { 
-                vk::ImageType::TYPE_3D 
-            } else { 
-                vk::ImageType::TYPE_2D 
-            })
+            .image_type(vk::ImageType::TYPE_2D)
             .format(format)
             .extent(vk::Extent3D::default()
                 .width(width)
                 .height(height)
-                .depth(depth))
+                .depth(1))
             .mip_levels(1)
             .array_layers(1)
             .samples(vk::SampleCountFlags::TYPE_1)
             .tiling(vk::ImageTiling::OPTIMAL)
-            .usage(
-                vk::ImageUsageFlags::TRANSFER_SRC |
-                vk::ImageUsageFlags::TRANSFER_DST |
-                vk::ImageUsageFlags::SAMPLED |
-                image_usage_from_format(&format)
-            )
-            .initial_layout(vk::ImageLayout::UNDEFINED);
+            .usage(usage);
         
             let allocation_create_info = vk_mem::AllocationCreateInfo {
                 flags: vk_mem::AllocationCreateFlags::DEDICATED_MEMORY,
@@ -56,28 +53,28 @@ impl Image {
                 ..Default::default()
             };
             
-            let (handle, allocation) = allocator.create_image(&image_create_info, &allocation_create_info)?;
+            let (handle, allocation) = context.allocator().create_image(&image_create_info, &allocation_create_info)?;
             
             Ok(Arc::new(Self {
-                device,
-                allocator,
-                handle,
+                context: Some(context),
                 allocation: Some(allocation),
+                handle,
                 format,
-                level_count: 1,
+                usage,
+                mip_levels: 1,
                 layer_count: 1,
             }))
         }
     }
-
-    pub fn from_handle(device: Arc<ash::Device>, allocator: Arc<vk_mem::Allocator>, handle: vk::Image, format: vk::Format) -> Arc<Self> {
-        Arc::new(Self{
-            device,
-            allocator,
-            handle,
+    
+    pub fn from_handle(handle: vk::Image, format: vk::Format) -> Arc<Self> {
+        Arc::new(Self {
+            context: None,
             allocation: None,
+            handle,
             format,
-            level_count: 1,
+            usage: image_usage_from_format(format) | vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+            mip_levels: 1,
             layer_count: 1,
         })
     }
@@ -90,8 +87,8 @@ impl Image {
         &self.format
     }
     
-    pub fn level_count(&self) -> u32 {
-        self.level_count
+    pub fn mip_levels(&self) -> u32 {
+        self.mip_levels
     }
     
     pub fn layer_count(&self) -> u32 {
@@ -99,13 +96,12 @@ impl Image {
     }
 }
 
-fn image_usage_from_format(format: &vk::Format) -> vk::ImageUsageFlags {
-    match *format {
+fn image_usage_from_format(format: vk::Format) -> vk::ImageUsageFlags {
+    match format {
         vk::Format::D32_SFLOAT |
         vk::Format::D16_UNORM |
         vk::Format::D32_SFLOAT_S8_UINT |
-        vk::Format::D16_UNORM_S8_UINT |
-        vk::Format::S8_UINT => vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
-        _ => vk::ImageUsageFlags::COLOR_ATTACHMENT,
+        vk::Format::D16_UNORM_S8_UINT => vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+        _ => vk::ImageUsageFlags::COLOR_ATTACHMENT
     }
 }

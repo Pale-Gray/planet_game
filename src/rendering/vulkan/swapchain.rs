@@ -1,78 +1,116 @@
 use std::sync::Arc;
 
 use ash::{khr, vk};
-use winit::window::Window;
+use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::rendering::{Context, vulkan::{Image, ImageView}};
 
 pub struct Swapchain {
-    swapchain_device: khr::swapchain::Device,
+    context: Arc<Context>,
     handle: vk::SwapchainKHR,
-    format: vk::Format,
-    images: Vec<Arc<Image>>,
-    image_views: Vec<Arc<ImageView>>,
+    swapchain_image_format: vk::Format,
+    swapchain_images: Vec<Arc<Image>>,
+    swapchain_image_views: Vec<Arc<ImageView>>,
+    depth_image: Arc<Image>,
+    depth_image_view: Arc<ImageView>,
+    surface_handle: vk::SurfaceKHR,
 }
 
 impl Drop for Swapchain {
     fn drop(&mut self) {
+        println!("dropping swapchain");
+        
         unsafe {
-            self.swapchain_device.destroy_swapchain(self.handle, None);
+            let swapchain_device = khr::swapchain::Device::new(self.context.instance(), self.context.device());
+            let surface_instance = khr::surface::Instance::new(self.context.entry(), self.context.instance());
+            
+            swapchain_device.destroy_swapchain(self.handle, None);
+            surface_instance.destroy_surface(self.surface_handle, None);
         }
     }
 }
 
 impl Swapchain {
-    pub fn new(window: Arc<Window>, entry: Arc<ash::Entry>, instance: Arc<ash::Instance>, device: Arc<ash::Device>, allocator: Arc<vk_mem::Allocator>, physical_device: Arc<vk::PhysicalDevice>, surface: Arc<vk::SurfaceKHR>) -> Result<Arc<Self>, vk::Result> {
+    pub fn new(context: Arc<Context>) -> Result<Arc<Self>, vk::Result> {
         unsafe {
-            let surface_instance = khr::surface::Instance::new(&entry, &instance);
-        
-            let surface_capabilities = surface_instance.get_physical_device_surface_capabilities(*physical_device, *surface)?;
+            let surface_instance = khr::surface::Instance::new(context.entry(), context.instance());
             
-            let swapchain_extent = vk::Extent2D::default()
-                .width(window.inner_size().width)
-                .height(window.inner_size().height);
+            let extent = vk::Extent2D::default()
+                .width(context.window().inner_size().width)
+                .height(context.window().inner_size().height);
             
-            let format = vk::Format::R8G8B8A8_SRGB;
+            let surface_handle = ash_window::create_surface(
+                context.entry(),
+                context.instance(),
+                context.window().display_handle().unwrap().as_raw(),
+                context.window().window_handle().unwrap().as_raw(),
+                None)?;
+                
+            let surface_capabilities = surface_instance.get_physical_device_surface_capabilities(*context.physical_device(), surface_handle)?;
+            
+            let swapchain_image_format = vk::Format::R8G8B8A8_SRGB;
             
             let swapchain_create_info = vk::SwapchainCreateInfoKHR::default()
-                .surface(*surface)
+                .surface(surface_handle)
                 .min_image_count(surface_capabilities.min_image_count)
-                .image_format(format)
+                .image_format(swapchain_image_format)
                 .image_color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR)
-                .image_extent(vk::Extent2D::default()
-                    .width(swapchain_extent.width)
-                    .height(swapchain_extent.height))
+                .image_extent(extent)
                 .image_array_layers(1)
                 .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
                 .pre_transform(vk::SurfaceTransformFlagsKHR::IDENTITY)
                 .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
                 .present_mode(vk::PresentModeKHR::FIFO);
             
-            let swapchain_device = khr::swapchain::Device::new(&instance, &device);
+            let swapchain_device = khr::swapchain::Device::new(context.instance(), context.device());
+            
             let handle = swapchain_device.create_swapchain(&swapchain_create_info, None)?;
             
-            let images = swapchain_device.get_swapchain_images(handle)?.iter().map(|&handle| Image::from_handle(device.clone(), allocator.clone(), handle, format)).collect::<Vec<Arc<Image>>>();
-            let image_views = images.iter().map(|image| ImageView::new(image.clone(), device.clone()).unwrap()).collect();
+            let swapchain_images = swapchain_device
+                .get_swapchain_images(handle)?
+                .iter()
+                .map(|&handle| Image::from_handle(handle, swapchain_image_format))
+                .collect::<Vec<Arc<Image>>>();
+            
+            let depth_format = [
+                vk::Format::D32_SFLOAT_S8_UINT,
+                vk::Format::D16_UNORM_S8_UINT,
+                vk::Format::D32_SFLOAT,
+                vk::Format::D16_UNORM,
+            ]
+            .into_iter()
+            .find(|&format| {
+                let format_properties = context.instance().get_physical_device_format_properties(*context.physical_device(), format);
+                
+                format_properties.optimal_tiling_features.contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
+            })
+            .unwrap();
+            
+            let swapchain_image_views = swapchain_images
+                .iter()
+                .map(|image| {
+                    ImageView::new(context.clone(), image).unwrap()
+                })
+                .collect::<Vec<Arc<ImageView>>>();
+            
+            let depth_image = Image::new(context.clone(), depth_format, extent.width, extent.height)?;
+            
+            let depth_image_view = ImageView::new(context.clone(), &depth_image)?;
             
             Ok(Arc::new(Self {
-                swapchain_device,
+                context,
                 handle,
-                format,
-                images,
-                image_views,
+                swapchain_image_format,
+                swapchain_images,
+                swapchain_image_views,
+                depth_image,
+                depth_image_view,
+                surface_handle,
             }))
         }
     }
     
-    pub fn format(&self) -> &vk::Format {
-        &self.format
-    }
-    
-    pub fn image(&self, index: usize) -> &Arc<Image> {
-        self.images.get(index).unwrap()
-    }
-    
-    pub fn image_view(&self, index: usize) -> &Arc<ImageView> {
-        self.image_views.get(index).unwrap()
+    pub fn handle(&self) -> &vk::SwapchainKHR {
+        &self.handle
     }
 }

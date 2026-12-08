@@ -1,14 +1,13 @@
 use std::{ptr::without_provenance, sync::Arc};
 
 use ash::{khr, vk};
-use shaderc::ShaderKind;
-use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::ActiveEventLoop, window::{Window, WindowId}};
+use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::ActiveEventLoop, raw_window_handle::HasDisplayHandle, window::{Window, WindowId}};
 
-use crate::rendering::{Context, GraphicsContext, LinearRendergraph};
-
+use crate::rendering::{Context, vulkan::{Fence, Semaphore, Swapchain}};
 pub struct PlanetApp {
     window: Option<Arc<Window>>,
     context: Option<Arc<Context>>,
+    swapchain: Option<Arc<Swapchain>>,
 }
 
 impl Default for PlanetApp {
@@ -22,6 +21,7 @@ impl PlanetApp {
         Self {
             window: None,
             context: None,
+            swapchain: None,
         }
     }
 }
@@ -42,9 +42,17 @@ impl ApplicationHandler for PlanetApp {
             .with_title("Planet");
         
         self.window = Some(Arc::new(event_loop.create_window(window_attributes).unwrap()));
-        let window = self.window.as_ref().unwrap().clone();
+        let window = self.window.as_ref().unwrap();
         
         self.context = Some(Context::from_window(window.clone()).unwrap());
+        let context = self.context.as_ref().unwrap();
+        
+        self.swapchain = Some(Swapchain::new(context.clone()).unwrap());
+        
+        for idx in 0..25 {
+            let fence = Fence::new(context.clone(), false).unwrap();
+            let semaphore = Semaphore::new(context.clone()).unwrap();
+        }
         
         window.set_visible(true);
     }
@@ -57,8 +65,6 @@ impl ApplicationHandler for PlanetApp {
             },
             WindowEvent::RedrawRequested => {
                 if event_loop.exiting() { return; }
-                
-                
             },
             WindowEvent::KeyboardInput { device_id: _, event, is_synthetic: _ } => {
                 println!("{:?} was {:?}", event.physical_key, event.state);
