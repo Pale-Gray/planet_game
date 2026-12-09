@@ -22,6 +22,8 @@ impl Drop for Context {
         println!("dropping context");
         
         unsafe {
+            self.device.device_wait_idle().unwrap();
+            
             self.device.destroy_command_pool(self.command_pool, None);
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
@@ -162,6 +164,10 @@ impl Context {
     
     pub fn device(&self) -> &ash::Device {
         &self.device
+    }
+    
+    pub fn graphics_queue(&self) -> &Arc<Queue> {
+        &self.graphics_queue
     }
     
     pub fn allocator(&self) -> &vk_mem::Allocator {

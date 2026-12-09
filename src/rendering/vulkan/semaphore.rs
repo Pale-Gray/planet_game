@@ -32,4 +32,8 @@ impl Semaphore {
             }))
         }
     }
+    
+    pub fn handle(&self) -> &vk::Semaphore {
+        &self.handle
+    }
 }

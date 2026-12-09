@@ -18,3 +18,9 @@ pub use semaphore::*;
 
 mod command_buffer;
 pub use command_buffer::*;
+
+mod shader_module;
+pub use shader_module::*;
+
+mod graphics_pipeline;
+pub use graphics_pipeline::*;

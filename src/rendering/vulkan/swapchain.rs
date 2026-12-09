@@ -113,4 +113,32 @@ impl Swapchain {
     pub fn handle(&self) -> &vk::SwapchainKHR {
         &self.handle
     }
+    
+    pub fn image_count(&self) -> usize {
+        self.swapchain_images.len()
+    }
+    
+    pub fn image(&self, index: usize) -> Option<&Arc<Image>> {
+        self.swapchain_images.get(index)
+    }
+    
+    pub fn image_view(&self, index: usize) -> Option<&Arc<ImageView>> {
+        self.swapchain_image_views.get(index)
+    }
+    
+    pub fn image_format(&self) -> vk::Format {
+        self.swapchain_image_format
+    }
+    
+    pub fn depth_format(&self) -> vk::Format {
+        self.depth_image.format()
+    }
+    
+    pub fn depth_image(&self) -> &Arc<Image> {
+        &self.depth_image
+    }
+    
+    pub fn depth_image_view(&self) -> &Arc<ImageView> {
+        &self.depth_image_view
+    }
 }

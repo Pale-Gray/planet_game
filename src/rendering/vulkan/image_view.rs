@@ -24,14 +24,14 @@ impl ImageView {
     pub fn new(context: Arc<Context>, image: &Arc<Image>) -> Result<Arc<Self>, vk::Result> {
         unsafe {
             let subresource_range = vk::ImageSubresourceRange::default()
-                .aspect_mask(aspect_mask_from_format(*image.format()))
+                .aspect_mask(aspect_mask_from_format(image.format()))
                 .level_count(image.mip_levels())
                 .layer_count(image.layer_count());
         
             let image_view_create_info = vk::ImageViewCreateInfo::default()
                 .image(*image.handle())
                 .view_type(vk::ImageViewType::TYPE_2D)
-                .format(*image.format())
+                .format(image.format())
                 .subresource_range(subresource_range);
             
             let handle = context.device().create_image_view(&image_view_create_info, None)?;
@@ -42,6 +42,10 @@ impl ImageView {
                 subresource_range,
             }))
         }
+    }
+    
+    pub fn subresource_range(&self) -> vk::ImageSubresourceRange {
+        self.subresource_range
     }
 }
 

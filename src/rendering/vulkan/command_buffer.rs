@@ -5,11 +5,22 @@ use ash::vk;
 use crate::rendering::Context;
 
 pub struct CommandBuffer {
+    context: Arc<Context>,
     handle: vk::CommandBuffer,
 }
 
+impl Drop for CommandBuffer {
+    fn drop(&mut self) {
+        println!("dropping command buffer");
+        
+        unsafe {
+            self.context.device().free_command_buffers(*self.context.command_pool(), &[self.handle]);
+        }
+    }
+}
+
 impl CommandBuffer {
-    pub fn new(context: &Arc<Context>) -> Result<Arc<Self>, vk::Result> {
+    pub fn new(context: Arc<Context>) -> Result<Arc<Self>, vk::Result> {
         unsafe {
             let command_buffer_allocate_info = vk::CommandBufferAllocateInfo::default()
             .command_pool(*context.command_pool())
@@ -18,8 +29,13 @@ impl CommandBuffer {
             let handle = *context.device().allocate_command_buffers(&command_buffer_allocate_info)?.first().unwrap();
             
             Ok(Arc::new(Self {
+                context,
                 handle,
             }))
         }
+    }
+    
+    pub fn handle(&self) -> &vk::CommandBuffer {
+        &self.handle
     }
 }

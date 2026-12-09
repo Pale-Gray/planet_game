@@ -83,8 +83,12 @@ impl Image {
         &self.handle
     }
     
-    pub fn format(&self) -> &vk::Format {
-        &self.format
+    pub fn format(&self) -> vk::Format {
+        self.format
+    }
+    
+    pub fn usage(&self) -> vk::ImageUsageFlags {
+        self.usage
     }
     
     pub fn mip_levels(&self) -> u32 {

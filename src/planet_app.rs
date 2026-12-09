@@ -3,11 +3,13 @@ use std::{ptr::without_provenance, sync::Arc};
 use ash::{khr, vk};
 use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::ActiveEventLoop, raw_window_handle::HasDisplayHandle, window::{Window, WindowId}};
 
-use crate::rendering::{Context, vulkan::{Fence, Semaphore, Swapchain}};
+use crate::rendering::{Context, LinearRendergraph, vulkan::{Fence, GraphicsPipeline, Semaphore, ShaderModule, Swapchain}};
 pub struct PlanetApp {
     window: Option<Arc<Window>>,
     context: Option<Arc<Context>>,
     swapchain: Option<Arc<Swapchain>>,
+    graphics_pipeline: Option<Arc<GraphicsPipeline>>,
+    linear_rendergraph: Option<LinearRendergraph>,
 }
 
 impl Default for PlanetApp {
@@ -22,6 +24,8 @@ impl PlanetApp {
             window: None,
             context: None,
             swapchain: None,
+            graphics_pipeline: None,
+            linear_rendergraph: None,
         }
     }
 }
@@ -48,11 +52,16 @@ impl ApplicationHandler for PlanetApp {
         let context = self.context.as_ref().unwrap();
         
         self.swapchain = Some(Swapchain::new(context.clone()).unwrap());
+        let swapchain = self.swapchain.as_ref().unwrap();
         
-        for idx in 0..25 {
-            let fence = Fence::new(context.clone(), false).unwrap();
-            let semaphore = Semaphore::new(context.clone()).unwrap();
-        }
+        let shader_modules = [
+            ShaderModule::new(context.clone(), shaderc::ShaderKind::Vertex, "vert.glsl").unwrap(),
+            ShaderModule::new(context.clone(), shaderc::ShaderKind::Fragment, "frag.glsl").unwrap(),
+        ];
+        
+        self.graphics_pipeline = Some(GraphicsPipeline::basic(context.clone(), &shader_modules, &[swapchain.image_format()], swapchain.depth_format()).unwrap());
+        
+        self.linear_rendergraph = Some(LinearRendergraph::new(context.clone(), swapchain.clone()));
         
         window.set_visible(true);
     }
@@ -64,7 +73,11 @@ impl ApplicationHandler for PlanetApp {
                 event_loop.exit();
             },
             WindowEvent::RedrawRequested => {
-                if event_loop.exiting() { return; }
+                let linear_rendergraph = self.linear_rendergraph.as_mut().unwrap();
+                linear_rendergraph
+                    .start()
+                    .end()
+                    .present();
             },
             WindowEvent::KeyboardInput { device_id: _, event, is_synthetic: _ } => {
                 println!("{:?} was {:?}", event.physical_key, event.state);

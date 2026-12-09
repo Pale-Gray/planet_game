@@ -35,4 +35,20 @@ impl Fence {
             }))
         }
     }
+    
+    pub fn handle(&self) -> &vk::Fence {
+        &self.handle
+    }
+    
+    pub fn wait(&self) -> Result<(), vk::Result> {
+        unsafe {
+            self.context.device().wait_for_fences(&[self.handle], true, u64::MAX)
+        }
+    }
+    
+    pub fn reset(&self) -> Result<(), vk::Result> {
+        unsafe {
+            self.context.device().reset_fences(&[self.handle])
+        }
+    }
 }
