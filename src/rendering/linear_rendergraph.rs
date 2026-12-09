@@ -2,7 +2,7 @@ use std::{cell::RefCell, sync::Arc};
 
 use ash::{khr, vk};
 
-use crate::rendering::{Context, vulkan::{CommandBuffer, Fence, Image, ImageView, Semaphore, Swapchain}};
+use crate::rendering::{Context, vulkan::{AttachmentKind, CommandBuffer, Fence, GraphicsPipeline, Image, ImageDescriptorSet, ImageView, Semaphore, Swapchain}};
 
 #[derive(Clone)]
 pub struct LinearRendergraph {
@@ -56,8 +56,8 @@ impl LinearRendergraph {
             self.context.device().begin_command_buffer(*self.command_buffer.handle(), &command_buffer_begin_info).unwrap();
             
             let image_memory_barriers = [
-                general_image_memory_barrier(self.swapchain.image(self.acquired_image_index).unwrap(), self.swapchain.image_view(self.acquired_image_index).unwrap(), vk::ImageLayout::UNDEFINED, vk::ImageLayout::ATTACHMENT_OPTIMAL),
-                general_image_memory_barrier(self.swapchain.depth_image(), self.swapchain.depth_image_view(), vk::ImageLayout::UNDEFINED, vk::ImageLayout::ATTACHMENT_OPTIMAL),
+                general_image_memory_barrier(self.swapchain.image(self.acquired_image_index).unwrap(), self.swapchain.image_view(self.acquired_image_index).unwrap(), vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL),
+                general_image_memory_barrier(self.swapchain.depth_image(), self.swapchain.depth_image_view(), vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL),
             ];
             
             let dependency_info = vk::DependencyInfo::default()
@@ -72,7 +72,7 @@ impl LinearRendergraph {
     pub fn end(&mut self) -> &mut Self {
         unsafe {
             let image_memory_barriers = [
-                general_image_memory_barrier(self.swapchain.image(self.acquired_image_index).unwrap(), self.swapchain.image_view(self.acquired_image_index).unwrap(), vk::ImageLayout::ATTACHMENT_OPTIMAL, vk::ImageLayout::PRESENT_SRC_KHR),
+                general_image_memory_barrier(self.swapchain.image(self.acquired_image_index).unwrap(), self.swapchain.image_view(self.acquired_image_index).unwrap(), vk::ImageLayout::GENERAL, vk::ImageLayout::PRESENT_SRC_KHR),
             ];
             
             let dependency_info = vk::DependencyInfo::default()
@@ -125,6 +125,219 @@ impl LinearRendergraph {
             
             let swapchain_device = khr::swapchain::Device::new(self.context.instance(), self.context.device());
             swapchain_device.queue_present(*self.context.graphics_queue().handle(), &present_info).unwrap();
+        }
+        
+        self
+    }
+    
+    /// begins a pass that renders to attachments
+    pub fn with_pass(&mut self, attachments: Option<Vec<&Arc<ImageView>>>, pass: impl FnOnce(&mut RendergraphPass)) -> &mut Self {
+        let mut color_attachments = Vec::new();
+        
+        color_attachments.push(
+            vk::RenderingAttachmentInfo::default()
+                .image_view(*self.swapchain.image_view(self.acquired_image_index).unwrap().handle())
+                .image_layout(vk::ImageLayout::GENERAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE)
+        );
+        
+        let depth_attachment = vk::RenderingAttachmentInfo::default()
+            .image_view(*self.swapchain.depth_image_view().handle())
+            .image_layout(vk::ImageLayout::GENERAL)
+            .load_op(vk::AttachmentLoadOp::LOAD)
+            .store_op(vk::AttachmentStoreOp::STORE);
+        
+        if let Some(image_views) = attachments {
+            color_attachments.clear();
+            
+            for view in image_views {
+                color_attachments.push(vk::RenderingAttachmentInfo::default()
+                    .image_view(*view.handle())
+                    .image_layout(vk::ImageLayout::GENERAL)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(vk::AttachmentStoreOp::STORE)
+                );
+            }
+        }
+        
+        let rendering_info = vk::RenderingInfo::default()
+            .render_area(vk::Rect2D::default()
+                .extent(vk::Extent2D::default()
+                    .width(self.context.window().inner_size().width)
+                    .height(self.context.window().inner_size().height)
+                ))
+                .layer_count(1)
+                .color_attachments(&color_attachments)
+                .depth_attachment(&depth_attachment);
+        
+        unsafe {
+            self.context.device().cmd_begin_rendering(*self.command_buffer.handle(), &rendering_info);
+        }
+        
+        pass(&mut RendergraphPass::new(self.context.clone(), self.swapchain.clone(), self.command_buffer.clone()));
+        
+        unsafe {
+            self.context.device().cmd_end_rendering(*self.command_buffer.handle());
+        }
+        self
+    }
+}
+
+// =-------------------------=
+// | rendergraph_pass struct |
+// =-------------------------=
+
+pub struct RendergraphPass {
+    context: Arc<Context>,
+    swapchain: Arc<Swapchain>,
+    command_buffer: Arc<CommandBuffer>,
+    current_viewport: vk::Viewport,
+}
+
+impl RendergraphPass {
+    pub fn new(context: Arc<Context>, swapchain: Arc<Swapchain>, command_buffer: Arc<CommandBuffer>) -> Self {
+        Self {
+            context,
+            swapchain,
+            command_buffer,
+            current_viewport: vk::Viewport::default(),
+        }
+    }
+    
+    pub fn clear_color_attachment(&mut self, attachment_index: u32, r: f32, g: f32, b: f32, a: f32) -> &mut Self {
+        let clear_attachments = [
+            vk::ClearAttachment::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .color_attachment(attachment_index)
+                .clear_value({
+                    let mut clear_value = vk::ClearValue::default();
+                    let mut clear_color_value = vk::ClearColorValue::default();
+                    clear_color_value.float32 = [r, g, b, a];
+                    clear_value.color = clear_color_value;
+                    
+                    clear_value
+                })
+        ];
+        
+        let rects = [
+            vk::ClearRect::default()
+                .rect(vk::Rect2D::default()
+                    .offset(vk::Offset2D::default()
+                        .x(self.current_viewport.x as i32)
+                        .y(self.current_viewport.y as i32)
+                    )
+                    .extent(vk::Extent2D::default()
+                        .width(self.current_viewport.width as u32)
+                        .height(self.current_viewport.height as u32))
+                )
+                .base_array_layer(0)
+                .layer_count(1),
+        ];
+        
+        unsafe {
+            self.context.device().cmd_clear_attachments(*self.command_buffer.handle(), &clear_attachments, &rects);
+        }
+        
+        self
+    }
+    
+    pub fn set_viewport(&mut self, width: f32, height: f32, min_depth: f32, max_depth: f32) -> &mut Self {
+        unsafe {
+            let viewport = vk::Viewport::default()
+                .width(width)
+                .height(height)
+                .min_depth(min_depth)
+                .max_depth(max_depth);
+        
+            self.context.device().cmd_set_viewport(*self.command_buffer.handle(), 0, &[viewport]);
+            
+            self.current_viewport = viewport;
+        }
+        
+        self
+    }
+    
+    pub fn set_scissor(&mut self, width: f32, height: f32) -> &mut Self {
+        unsafe {
+            let scissor = vk::Rect2D::default()
+                .extent(vk::Extent2D::default()
+                    .width(width as u32)
+                    .height(height as u32)
+                );
+        
+            self.context.device().cmd_set_scissor(*self.command_buffer.handle(), 0, &[scissor]);
+        }
+        
+        self
+    }
+    
+    pub fn transfer_image_layout(&mut self, image: &Arc<Image>, image_view: &Arc<ImageView>, new_layout: vk::ImageLayout) -> &mut Self {
+        unsafe {
+            let fence = Fence::new(self.context.clone(), false).unwrap();
+            
+            let command_buffer = CommandBuffer::new(self.context.clone()).unwrap();
+            
+            let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            
+            self.context.device().begin_command_buffer(*command_buffer.handle(), &command_buffer_begin_info).unwrap();
+            
+            let image_memory_barriers = [
+                general_image_memory_barrier(image, image_view, vk::ImageLayout::UNDEFINED, new_layout),
+            ];
+            
+            let dependency_info = vk::DependencyInfo::default()
+                .image_memory_barriers(&image_memory_barriers);
+        
+            self.context.device().cmd_pipeline_barrier2(*command_buffer.handle(), &dependency_info);
+            
+            self.context.device().end_command_buffer(*command_buffer.handle()).unwrap();
+            
+            let command_buffer_submit_infos = [
+                vk::CommandBufferSubmitInfo::default()
+                    .command_buffer(*command_buffer.handle())
+            ];
+            
+            let submit_infos = [
+                vk::SubmitInfo2::default()
+                    .command_buffer_infos(&command_buffer_submit_infos)
+            ];
+            
+            self.context.device().queue_submit2(*self.context.graphics_queue().handle(), &submit_infos, *fence.handle()).unwrap();
+            self.context.device().wait_for_fences(&[*fence.handle()], true, u64::MAX).unwrap();
+        }
+        
+        self
+    }
+    
+    pub fn bind_graphics_pipeline(&mut self, graphics_pipeline: &Arc<GraphicsPipeline>) -> &mut Self {
+        unsafe {
+            self.context.device().cmd_bind_pipeline(*self.command_buffer.handle(), vk::PipelineBindPoint::GRAPHICS, *graphics_pipeline.handle());
+        }
+        
+        self
+    }
+    
+    pub fn bind_image_descriptor_set(&mut self, descriptor_set: &Arc<ImageDescriptorSet>, graphics_pipeline: &Arc<GraphicsPipeline>) -> &mut Self {
+        unsafe {
+            self.context.device().cmd_bind_descriptor_sets(*self.command_buffer.handle(), vk::PipelineBindPoint::GRAPHICS, *graphics_pipeline.layout(), 0, &[*descriptor_set.handle()], &[]);
+        }
+        
+        self
+    }
+    
+    pub fn draw(&mut self, vertex_count: u32, instance_count: u32) -> &mut Self {
+        unsafe {
+            self.context.device().cmd_draw(*self.command_buffer.handle(), vertex_count, instance_count, 0, 0);
+        }
+        
+        self
+    }
+    
+    pub fn draw_indexed(&mut self, index_count: u32, instance_count: u32) -> &mut Self {
+        unsafe {
+            self.context.device().cmd_draw_indexed(*self.command_buffer.handle(), index_count, instance_count, 0, 0, 0);
         }
         
         self

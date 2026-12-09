@@ -28,7 +28,7 @@ impl GraphicsPipeline {
     /// with depth test and depth write enabled
     /// and scissor + viewport dynamic state
     /// and dynamic rendering enabled
-    pub fn basic(context: Arc<Context>, shader_modules: &[Arc<ShaderModule>], color_attachment_formats: &[vk::Format], depth_attachment_format: vk::Format) -> Result<Arc<Self>, vk::Result> {
+    pub fn basic(context: Arc<Context>, shader_modules: &[Arc<ShaderModule>], descriptor_set_layouts: &[vk::DescriptorSetLayout], color_attachment_formats: &[vk::Format], depth_attachment_format: vk::Format) -> Result<Arc<Self>, vk::Result> {
         unsafe {
             let push_constant_ranges = [
                 vk::PushConstantRange::default()
@@ -37,6 +37,7 @@ impl GraphicsPipeline {
             ];
             
             let pipeline_layout_create_info = vk::PipelineLayoutCreateInfo::default()
+                .set_layouts(&descriptor_set_layouts)
                 .push_constant_ranges(&push_constant_ranges);
             
             let pipeline_layout = context.device().create_pipeline_layout(&pipeline_layout_create_info, None)?;
@@ -106,5 +107,13 @@ impl GraphicsPipeline {
                 handle,
             }))
         }
+    }
+    
+    pub fn handle(&self) -> &vk::Pipeline {
+        &self.handle
+    }
+    
+    pub fn layout(&self) -> &vk::PipelineLayout {
+        &self.pipeline_layout
     }
 }

@@ -73,8 +73,6 @@ impl Swapchain {
                 .collect::<Vec<Arc<Image>>>();
             
             let depth_format = [
-                vk::Format::D32_SFLOAT_S8_UINT,
-                vk::Format::D16_UNORM_S8_UINT,
                 vk::Format::D32_SFLOAT,
                 vk::Format::D16_UNORM,
             ]

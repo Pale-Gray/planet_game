@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ash::vk;
 use vk_mem::Alloc;
 
-use crate::rendering::Context;
+use crate::rendering::{Context, vulkan::CommandBuffer};
 
 pub struct Image {
     context: Option<Arc<Context>>,
@@ -54,6 +54,13 @@ impl Image {
             };
             
             let (handle, allocation) = context.allocator().create_image(&image_create_info, &allocation_create_info)?;
+            
+            let command_buffer = CommandBuffer::new(context.clone())?;
+            
+            let command_buffer_begin_infos = [
+                vk::CommandBufferBeginInfo::default()
+                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            ];
             
             Ok(Arc::new(Self {
                 context: Some(context),

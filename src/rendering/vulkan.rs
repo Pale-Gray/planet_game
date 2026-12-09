@@ -10,6 +10,9 @@ pub use image::*;
 mod image_view;
 pub use image_view::*;
 
+mod sampler;
+pub use sampler::*;
+
 mod fence;
 pub use fence::*;
 
@@ -24,3 +27,6 @@ pub use shader_module::*;
 
 mod graphics_pipeline;
 pub use graphics_pipeline::*;
+
+mod image_descriptor_set;
+pub use image_descriptor_set::*;

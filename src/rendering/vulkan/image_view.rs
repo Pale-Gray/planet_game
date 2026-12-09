@@ -4,9 +4,16 @@ use ash::vk;
 
 use crate::rendering::{Context, vulkan::Image};
 
+pub enum AttachmentKind {
+    Color,
+    Depth,
+    Stencil,
+}
+
 pub struct ImageView {
     context: Arc<Context>,
     handle: vk::ImageView,
+    format: vk::Format,
     subresource_range: vk::ImageSubresourceRange,
 }
 
@@ -39,13 +46,26 @@ impl ImageView {
             Ok(Arc::new(Self {
                 context,
                 handle,
+                format: image.format(),
                 subresource_range,
             }))
         }
     }
     
+    pub fn handle(&self) -> &vk::ImageView {
+        &self.handle
+    }
+    
     pub fn subresource_range(&self) -> vk::ImageSubresourceRange {
         self.subresource_range
+    }
+    
+    pub fn attachment_kind(&self) -> AttachmentKind {
+        match self.format {
+            vk::Format::D32_SFLOAT_S8_UINT | vk::Format::D16_UNORM_S8_UINT | vk::Format::D32_SFLOAT | vk::Format::D16_UNORM => AttachmentKind::Depth,
+            vk::Format::S8_UINT => AttachmentKind::Stencil,
+            _ => AttachmentKind::Color,
+        }
     }
 }
 

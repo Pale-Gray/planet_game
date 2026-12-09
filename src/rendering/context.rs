@@ -5,6 +5,8 @@ use winit::{raw_window_handle::{DisplayHandle, HasDisplayHandle}, window::Window
 
 use crate::rendering::vulkan::Queue;
 
+const DESCRIPTOR_POOL_COUNT: u32 = 4096;
+
 pub struct Context {
     window: Arc<Window>,
     entry: ash::Entry,
@@ -12,6 +14,7 @@ pub struct Context {
     physical_device: vk::PhysicalDevice,
     device: ash::Device,
     graphics_queue: Arc<Queue>,
+    descriptor_pool: vk::DescriptorPool,
     command_pool: vk::CommandPool,
     allocator: vk_mem::Allocator,
     compiler: shaderc::Compiler,
@@ -24,6 +27,7 @@ impl Drop for Context {
         unsafe {
             self.device.device_wait_idle().unwrap();
             
+            self.device.destroy_descriptor_pool(self.descriptor_pool, None);
             self.device.destroy_command_pool(self.command_pool, None);
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
@@ -132,6 +136,18 @@ impl Context {
             
             let compiler = shaderc::Compiler::new().unwrap();
             
+            let pool_sizes = [
+                vk::DescriptorPoolSize::default()
+                    .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .descriptor_count(DESCRIPTOR_POOL_COUNT),
+            ];
+            
+            let descriptor_pool_create_info = vk::DescriptorPoolCreateInfo::default()
+                .max_sets(1)
+                .pool_sizes(&pool_sizes);
+            
+            let descriptor_pool = device.create_descriptor_pool(&descriptor_pool_create_info, None)?;
+            
             Ok(Arc::new(Self {
                 window,
                 entry,
@@ -139,6 +155,7 @@ impl Context {
                 physical_device,
                 device,
                 graphics_queue,
+                descriptor_pool,
                 command_pool,
                 allocator,
                 compiler,
@@ -176,6 +193,10 @@ impl Context {
     
     pub fn compiler(&self) -> &shaderc::Compiler {
         &self.compiler
+    }
+    
+    pub fn descriptor_pool(&self) -> &vk::DescriptorPool {
+        &self.descriptor_pool
     }
     
     pub fn command_pool(&self) -> &vk::CommandPool {
