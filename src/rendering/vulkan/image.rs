@@ -20,10 +20,8 @@ impl Drop for Image {
         println!("dropping image");
         
         unsafe {
-            if let Some(context) = &self.context {
-                if let Some(mut allocation) = self.allocation {
-                    context.allocator().destroy_image(self.handle, &mut allocation);
-                }
+            if let Some(context) = &self.context && let Some(mut allocation) = self.allocation {
+                context.allocator().destroy_image(self.handle, &mut allocation);
             }
         }
     }

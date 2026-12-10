@@ -1,23 +1,24 @@
 use std::sync::Arc;
 
 use ash::vk;
+use vk_mem::Alloc;
 use winit::{raw_window_handle::{DisplayHandle, HasDisplayHandle}, window::Window};
 
-use crate::rendering::vulkan::Queue;
+use crate::rendering::vulkan::{Device, Instance, Queue};
 
 const DESCRIPTOR_POOL_COUNT: u32 = 4096;
 
 pub struct Context {
     window: Arc<Window>,
-    entry: ash::Entry,
-    instance: ash::Instance,
-    physical_device: vk::PhysicalDevice,
-    device: ash::Device,
     graphics_queue: Arc<Queue>,
     descriptor_pool: vk::DescriptorPool,
     command_pool: vk::CommandPool,
-    allocator: vk_mem::Allocator,
     compiler: shaderc::Compiler,
+    allocator: vk_mem::Allocator,
+    physical_device: vk::PhysicalDevice,
+    device: Arc<Device>,
+    instance: Arc<Instance>,
+    entry: ash::Entry,
 }
 
 impl Drop for Context {
@@ -25,12 +26,10 @@ impl Drop for Context {
         println!("dropping context");
         
         unsafe {
-            self.device.device_wait_idle().unwrap();
+            self.device.handle().device_wait_idle().unwrap();
             
-            self.device.destroy_descriptor_pool(self.descriptor_pool, None);
-            self.device.destroy_command_pool(self.command_pool, None);
-            self.device.destroy_device(None);
-            self.instance.destroy_instance(None);
+            self.device.handle().destroy_descriptor_pool(self.descriptor_pool, None);
+            self.device.handle().destroy_command_pool(self.command_pool, None);
         }
     }
 }
@@ -52,13 +51,15 @@ impl Context {
                 .application_info(&application_info)
                 .enabled_extension_names(enabled_extensions);
             
-            let instance = entry.create_instance(&instance_create_info, None)?;
+            let instance = Instance::new(&entry, &instance_create_info)?;
             
             let physical_device = instance
+                .handle()
                 .enumerate_physical_devices()?
                 .into_iter()
                 .filter(|&physical_device| {
                     instance
+                        .handle()
                         .get_physical_device_queue_family_properties(physical_device)
                         .iter()
                         .find(|queue_family_properties| {
@@ -67,7 +68,7 @@ impl Context {
                         .is_some()
                 })
                 .min_by_key(|&physical_device| {
-                    let properties = instance.get_physical_device_properties(physical_device);
+                    let properties = instance.handle().get_physical_device_properties(physical_device);
                     
                     match properties.device_type {
                         vk::PhysicalDeviceType::DISCRETE_GPU => 0,
@@ -78,6 +79,7 @@ impl Context {
                 .unwrap();
             
             let graphics_queue_family_index = instance
+                .handle()
                 .get_physical_device_queue_family_properties(physical_device)
                 .iter()
                 .enumerate()
@@ -120,11 +122,12 @@ impl Context {
                 .push_next(&mut enabled_device_features_vk12)
                 .push_next(&mut enabled_device_features_vk13);
             
-            let device = instance.create_device(physical_device, &device_create_info, None)?;
+            let device = Device::new(&instance, &physical_device, &device_create_info)?;
             
-            let graphics_queue = Queue::new(&device, graphics_queue_family_index);
+            let graphics_queue = Queue::new(device.handle(), graphics_queue_family_index);
             
-            let allocator_create_info = vk_mem::AllocatorCreateInfo::new(&instance, &device, physical_device);
+            let mut allocator_create_info = vk_mem::AllocatorCreateInfo::new(instance.handle(), device.handle(), physical_device);
+            allocator_create_info.flags |= vk_mem::AllocatorCreateFlags::BUFFER_DEVICE_ADDRESS;
             
             let allocator = vk_mem::Allocator::new(allocator_create_info)?;
             
@@ -132,7 +135,7 @@ impl Context {
                 .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
                 .queue_family_index(graphics_queue_family_index);
             
-            let command_pool = device.create_command_pool(&command_pool_create_info, None)?;
+            let command_pool = device.handle().create_command_pool(&command_pool_create_info, None)?;
             
             let compiler = shaderc::Compiler::new().unwrap();
             
@@ -146,7 +149,7 @@ impl Context {
                 .max_sets(1)
                 .pool_sizes(&pool_sizes);
             
-            let descriptor_pool = device.create_descriptor_pool(&descriptor_pool_create_info, None)?;
+            let descriptor_pool = device.handle().create_descriptor_pool(&descriptor_pool_create_info, None)?;
             
             Ok(Arc::new(Self {
                 window,
@@ -172,7 +175,7 @@ impl Context {
     }
     
     pub fn instance(&self) -> &ash::Instance {
-        &self.instance
+        self.instance.handle()
     }
     
     pub fn physical_device(&self) -> &vk::PhysicalDevice {
@@ -180,7 +183,7 @@ impl Context {
     }
     
     pub fn device(&self) -> &ash::Device {
-        &self.device
+        self.device.handle()
     }
     
     pub fn graphics_queue(&self) -> &Arc<Queue> {

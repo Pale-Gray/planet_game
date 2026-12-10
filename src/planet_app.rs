@@ -3,7 +3,7 @@ use std::{ptr::without_provenance, sync::Arc};
 use ash::{khr, vk};
 use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::ActiveEventLoop, raw_window_handle::HasDisplayHandle, window::{Window, WindowId}};
 
-use crate::rendering::{Context, LinearRendergraph, vulkan::{Fence, GraphicsPipeline, Image, ImageDescriptorSet, ImageView, Semaphore, ShaderModule, Swapchain}};
+use crate::rendering::{Context, LinearRendergraph, vulkan::{Buffer, Fence, GraphicsPipeline, Image, ImageDescriptorSet, ImageView, Semaphore, ShaderModule, Swapchain}};
 pub struct PlanetApp {
     window: Option<Arc<Window>>,
     context: Option<Arc<Context>>,
@@ -85,6 +85,8 @@ impl ApplicationHandler for PlanetApp {
         ];
         
         self.post_process_graphics_pipeline = Some(GraphicsPipeline::basic(context.clone(), &shader_modules, &[*self.image_descriptor_set.as_ref().unwrap().layout()], &[self.image.as_ref().unwrap().format()], swapchain.depth_format()).unwrap());
+        
+        let buffer = Buffer::from_slice(context.clone(), &[0u64; 24]).unwrap();
         
         window.set_visible(true);
     }

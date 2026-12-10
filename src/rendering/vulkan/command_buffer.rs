@@ -35,6 +35,25 @@ impl CommandBuffer {
         }
     }
     
+    pub fn begin(self: &Arc<Self>) -> Result<&Arc<Self>, vk::Result> {
+        let begin_info = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        
+        unsafe {
+            self.context.device().begin_command_buffer(self.handle, &begin_info)?;
+        }
+        
+        Ok(self)
+    }
+    
+    pub fn end(self: &Arc<Self>) -> Result<&Arc<Self>, vk::Result> {
+        unsafe {
+            self.context.device().end_command_buffer(self.handle)?;
+        }
+        
+        Ok(self)
+    }
+    
     pub fn handle(&self) -> &vk::CommandBuffer {
         &self.handle
     }
