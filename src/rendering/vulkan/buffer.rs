@@ -3,6 +3,19 @@ use std::{marker::PhantomData, sync::Arc};
 use ash::vk;
 use vk_mem::Alloc;
 
+macro_rules! default_usages {
+    () => {
+        vk::BufferUsageFlags::TRANSFER_SRC |
+        vk::BufferUsageFlags::TRANSFER_DST |
+        vk::BufferUsageFlags::UNIFORM_BUFFER |
+        vk::BufferUsageFlags::STORAGE_BUFFER |
+        vk::BufferUsageFlags::INDEX_BUFFER |
+        vk::BufferUsageFlags::VERTEX_BUFFER |
+        vk::BufferUsageFlags::INDIRECT_BUFFER |
+        vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+    }
+}
+
 use crate::rendering::{Context, vulkan::{CommandBuffer, Fence}};
 
 pub struct Buffer<T> {
@@ -31,7 +44,7 @@ impl<T> Buffer<T> {
             
             let buffer_create_info = vk::BufferCreateInfo::default()
                 .size(buffer_size as u64)
-                .usage(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS);
+                .usage(default_usages!());
             
             let buffer_allocation_info = vk_mem::AllocationCreateInfo {
                 flags: vk_mem::AllocationCreateFlags::DEDICATED_MEMORY,
@@ -63,7 +76,7 @@ impl<T> Buffer<T> {
             
             let buffer_create_info = vk::BufferCreateInfo::default()
                 .size(buffer_size as u64)
-                .usage(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS);
+                .usage(default_usages!());
             
             let buffer_allocation_info = vk_mem::AllocationCreateInfo {
                 flags: vk_mem::AllocationCreateFlags::DEDICATED_MEMORY,
@@ -98,7 +111,7 @@ impl<T> Buffer<T> {
             
             let buffer_create_info = vk::BufferCreateInfo::default()
                 .size(buffer_size as u64)
-                .usage(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS);
+                .usage(default_usages!());
             
             let buffer_allocation_info = vk_mem::AllocationCreateInfo {
                 flags: vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE | vk_mem::AllocationCreateFlags::HOST_ACCESS_ALLOW_TRANSFER_INSTEAD | vk_mem::AllocationCreateFlags::MAPPED,

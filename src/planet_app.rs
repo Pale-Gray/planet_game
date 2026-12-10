@@ -87,6 +87,7 @@ impl ApplicationHandler for PlanetApp {
         self.post_process_graphics_pipeline = Some(GraphicsPipeline::basic(context.clone(), &shader_modules, &[*self.image_descriptor_set.as_ref().unwrap().layout()], &[self.image.as_ref().unwrap().format()], swapchain.depth_format()).unwrap());
         
         let buffer = Buffer::from_slice(context.clone(), &[0u64; 24]).unwrap();
+        buffer.update(0, &[1u64; 24]);
         
         window.set_visible(true);
     }
