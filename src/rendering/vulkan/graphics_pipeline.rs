@@ -33,7 +33,7 @@ impl GraphicsPipeline {
             let push_constant_ranges = [
                 vk::PushConstantRange::default()
                     .stage_flags(vk::ShaderStageFlags::VERTEX)
-                    .size(vk::DeviceAddress::BITS / 8),
+                    .size(size_of::<vk::DeviceAddress>() as u32),
             ];
             
             let pipeline_layout_create_info = vk::PipelineLayoutCreateInfo::default()

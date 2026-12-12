@@ -13,7 +13,7 @@ macro_rules! default_usages {
         vk::BufferUsageFlags::VERTEX_BUFFER |
         vk::BufferUsageFlags::INDIRECT_BUFFER |
         vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
-    }
+    };
 }
 
 use crate::rendering::{Context, vulkan::{CommandBuffer, Fence}};
