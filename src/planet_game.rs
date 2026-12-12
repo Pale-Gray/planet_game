@@ -1,8 +1,27 @@
 use std::sync::Arc;
 
+use glam::Vec2;
 use shaderc::ShaderKind;
 
 use crate::{rendering::{Context, LinearRendergraph, vulkan::{GraphicsPipeline, ShaderModule, Swapchain}}, sdl};
+
+struct Rect {
+    position: Vec2,
+    size: Vec2,
+}
+
+impl Rect {
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self {
+            position: Vec2::new(x, y),
+            size: Vec2::new(width, height),
+        }
+    }
+}
+
+struct ShaderData {
+    
+}
 
 pub struct PlanetGame {
     swapchain: Arc<Swapchain>,
@@ -16,7 +35,10 @@ pub struct PlanetGame {
 impl PlanetGame {
     pub fn new() -> Self {
         let sdl_context = sdl::Context::new(sdl::InitFlags::VIDEO).expect("failed to create SDL context");
-        let window = sdl_context.create_window("Planet Game", 1200, 800, sdl::WindowFlags::RESIZABLE | sdl::WindowFlags::VULKAN | sdl::WindowFlags::HIDDEN).expect("failed to create SDL window");
+        let primary_display = sdl_context.get_primary_display().unwrap();
+        let sdl::Rect { x, y, w, h } = primary_display.rect().unwrap();
+        
+        let window = sdl_context.create_window("Planet Game", w / 2, h / 2, sdl::WindowFlags::RESIZABLE | sdl::WindowFlags::VULKAN | sdl::WindowFlags::HIDDEN).expect("failed to create SDL window");
         let graphics_context = Context::from_window(&window).unwrap();
         let swapchain = Swapchain::new(graphics_context.clone()).unwrap();
         let linear_rendergraph = LinearRendergraph::new(graphics_context.clone(), swapchain.clone());

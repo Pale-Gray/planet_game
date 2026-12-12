@@ -1,7 +1,7 @@
 use std::{ffi::{CStr, CString}, os::raw::c_void, str::FromStr};
 
 use ash::vk;
-use sdl3_sys::{audio::SDL_AudioDeviceID, camera::SDL_CameraID, error::SDL_GetError, events::{SDL_Event, SDL_EventType, SDL_PollEvent}, init::{SDL_Init, SDL_InitFlags, SDL_Quit}, joystick::{SDL_HAT_LEFT, SDL_JoystickID}, keyboard::SDL_KeyboardID, keycode::{SDL_Keycode, SDL_Keymod}, mouse::{SDL_MouseButtonFlags, SDL_MouseID, SDL_MouseWheelDirection}, pen::{SDL_PenAxis, SDL_PenDeviceType, SDL_PenID, SDL_PenInputFlags}, power::SDL_PowerState, scancode::SDL_Scancode, sensor::SDL_SensorID, touch::{SDL_FingerID, SDL_TouchID}, video::{SDL_CreateWindow, SDL_DisplayID, SDL_DisplayMode, SDL_GetWindowID, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow, SDL_SetWindowFullscreen, SDL_SetWindowFullscreenMode, SDL_SetWindowSize, SDL_SetWindowTitle, SDL_ShowWindow, SDL_Window, SDL_WindowFlags, SDL_WindowID}, vulkan::SDL_Vulkan_CreateSurface};
+use sdl3_sys::{audio::SDL_AudioDeviceID, camera::SDL_CameraID, error::SDL_GetError, events::{SDL_Event, SDL_EventType, SDL_PollEvent}, init::{SDL_Init, SDL_InitFlags, SDL_Quit}, joystick::{SDL_HAT_LEFT, SDL_JoystickID}, keyboard::SDL_KeyboardID, keycode::{SDL_Keycode, SDL_Keymod}, mouse::{SDL_MouseButtonFlags, SDL_MouseID, SDL_MouseWheelDirection}, pen::{SDL_PenAxis, SDL_PenDeviceType, SDL_PenID, SDL_PenInputFlags}, power::SDL_PowerState, rect::SDL_Rect, scancode::SDL_Scancode, sensor::SDL_SensorID, stdinc::SDL_free, touch::{SDL_FingerID, SDL_TouchID}, video::{SDL_CreateWindow, SDL_DisplayID, SDL_DisplayMode, SDL_GetDisplayBounds, SDL_GetDisplays, SDL_GetPrimaryDisplay, SDL_GetWindowID, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow, SDL_SetWindowFullscreen, SDL_SetWindowFullscreenMode, SDL_SetWindowSize, SDL_SetWindowTitle, SDL_ShowWindow, SDL_Window, SDL_WindowFlags, SDL_WindowID}, vulkan::SDL_Vulkan_CreateSurface};
 
 pub type InitFlags = SDL_InitFlags;
 pub type WindowFlags = SDL_WindowFlags;
@@ -27,6 +27,7 @@ pub type PenInputFlags = SDL_PenInputFlags;
 pub type PenDeviceType = SDL_PenDeviceType;
 pub type PenAxis = SDL_PenAxis;
 pub type DisplayMode = SDL_DisplayMode;
+pub type Rect = SDL_Rect;
 pub type SDLResult<T> = Result<T, String>;
 
 #[derive(Debug)]
@@ -242,11 +243,10 @@ impl Iterator for EventIterator {
     }
 }
 
-pub struct Context;
-
 #[derive(Clone)]
 pub struct Window {
-    handle: *mut SDL_Window
+    handle: *mut SDL_Window,
+    id: WindowID,
 }
 
 impl Window {
@@ -341,6 +341,27 @@ impl Window {
     }
 }
 
+#[derive(Clone)]
+pub struct Display {
+    id: DisplayID,
+}
+
+impl Display {
+    pub fn rect(&self) -> SDLResult<Rect> {
+        unsafe {
+            let mut rect = Rect::default();
+            
+            if !SDL_GetDisplayBounds(self.id, std::ptr::from_mut(&mut rect)) {
+                Err(get_error())
+            } else {
+                Ok(rect)
+            }
+        }
+    }
+}
+
+pub struct Context;
+
 impl Context {
     pub fn new(flags: InitFlags) -> SDLResult<Self> {
         unsafe {
@@ -355,10 +376,37 @@ impl Context {
     pub fn create_window(&self, title: &str, width: i32, height: i32, flags: WindowFlags) -> SDLResult<Window> {
         unsafe {
             let handle = SDL_CreateWindow(CString::from_str(title).unwrap().as_ptr(), width, height, flags);
+            let id = SDL_GetWindowID(handle);
             if handle.is_null() {
                 Err(get_error())
             } else {
-                Ok(Window { handle })
+                Ok(Window { handle, id })
+            }
+        }
+    }
+    
+    pub fn get_displays(&self) -> Vec<Display> {
+        unsafe {
+            let mut count = 0;
+            let displays_ptr = SDL_GetDisplays(std::ptr::from_mut(&mut count));
+            
+            let displays = displays_ptr.cast_slice(count as usize).as_ref().map_or_else(Vec::new, |display_id| {
+                display_id.iter().filter(|&&id| id != 0).map(|&id| Display { id }).collect()
+            });
+            
+            SDL_free(displays_ptr.cast::<c_void>());
+            
+            displays
+        }
+    }
+    
+    pub fn get_primary_display(&self) -> SDLResult<Display> {
+        unsafe {
+            let id = SDL_GetPrimaryDisplay();
+            if id == 0 {
+                Err(get_error())
+            } else {
+                Ok(Display { id })
             }
         }
     }
