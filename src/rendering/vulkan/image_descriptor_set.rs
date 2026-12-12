@@ -41,6 +41,7 @@ pub struct ImageDescriptorSet {
 
 impl Drop for ImageDescriptorSet {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping image descriptor set");
         
         unsafe {

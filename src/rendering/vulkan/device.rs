@@ -10,6 +10,7 @@ pub struct Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping device");
         
         unsafe {

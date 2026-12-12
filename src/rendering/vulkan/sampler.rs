@@ -11,6 +11,7 @@ pub struct Sampler {
 
 impl Drop for Sampler {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping sampler");
         
         unsafe {

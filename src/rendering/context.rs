@@ -1,15 +1,16 @@
-use std::sync::Arc;
+use std::{ffi::c_char, sync::Arc};
 
 use ash::vk;
+use sdl3_sys::vulkan::SDL_Vulkan_GetInstanceExtensions;
 use vk_mem::Alloc;
 use winit::{raw_window_handle::{DisplayHandle, HasDisplayHandle}, window::Window};
 
-use crate::rendering::vulkan::{Device, Instance, Queue};
+use crate::{rendering::vulkan::{Device, Instance, Queue}, sdl};
 
 const DESCRIPTOR_POOL_COUNT: u32 = 4096;
 
 pub struct Context {
-    window: Arc<Window>,
+    window: sdl::Window,
     graphics_queue: Arc<Queue>,
     descriptor_pool: vk::DescriptorPool,
     command_pool: vk::CommandPool,
@@ -23,7 +24,8 @@ pub struct Context {
 
 impl Drop for Context {
     fn drop(&mut self) {
-        println!("dropping context");
+        #[cfg(debug_assertions)]
+        println!("dropping rendering context");
         
         unsafe {
             self.device.handle().device_wait_idle().unwrap();
@@ -35,7 +37,7 @@ impl Drop for Context {
 }
 
 impl Context {
-    pub fn from_window(window: Arc<Window>) -> Result<Arc<Self>, vk::Result> {
+    pub fn from_window(window: &sdl::Window) -> Result<Arc<Self>, vk::Result> {
         unsafe {
             let entry = ash::Entry::load().unwrap();
         
@@ -45,11 +47,12 @@ impl Context {
                 .application_name(application_name)
                 .api_version(vk::API_VERSION_1_3);
             
-            let enabled_extensions = ash_window::enumerate_required_extensions(window.display_handle().unwrap().as_raw()).unwrap();
+            let mut count = 0u32;
+            let enabled_extensions = SDL_Vulkan_GetInstanceExtensions(std::ptr::from_mut(&mut count)).cast_slice(count as usize).as_ref().unwrap().iter().map(|ptr| ptr.cast::<c_char>()).collect::<Vec<*const c_char>>();
             
             let instance_create_info = vk::InstanceCreateInfo::default()
                 .application_info(&application_info)
-                .enabled_extension_names(enabled_extensions);
+                .enabled_extension_names(&enabled_extensions);
             
             let instance = Instance::new(&entry, &instance_create_info)?;
             
@@ -152,7 +155,7 @@ impl Context {
             let descriptor_pool = device.handle().create_descriptor_pool(&descriptor_pool_create_info, None)?;
             
             Ok(Arc::new(Self {
-                window,
+                window: window.clone(),
                 entry,
                 instance,
                 physical_device,
@@ -170,7 +173,7 @@ impl Context {
         &self.entry
     }
     
-    pub fn window(&self) -> &Arc<Window> {
+    pub fn window(&self) -> &sdl::Window {
         &self.window
     }
     

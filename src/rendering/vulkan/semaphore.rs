@@ -11,6 +11,7 @@ pub struct Semaphore {
 
 impl Drop for Semaphore {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping semaphore");
         
         unsafe {

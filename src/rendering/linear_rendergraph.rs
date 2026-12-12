@@ -161,11 +161,13 @@ impl LinearRendergraph {
             }
         }
         
+        let (window_width, window_height) = self.context.window().pixel_size().unwrap();
+        
         let rendering_info = vk::RenderingInfo::default()
             .render_area(vk::Rect2D::default()
                 .extent(vk::Extent2D::default()
-                    .width(self.context.window().inner_size().width)
-                    .height(self.context.window().inner_size().height)
+                    .width(window_width as u32)
+                    .height(window_height as u32)
                 ))
                 .layer_count(1)
                 .color_attachments(&color_attachments)

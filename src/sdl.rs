@@ -1,6 +1,7 @@
-use std::{ffi::{CStr, CString}, ops::{BitAnd, BitOr, BitXor}, os::raw::c_void, str::FromStr};
+use std::{ffi::{CStr, CString}, os::raw::c_void, str::FromStr};
 
-use sdl3_sys::{audio::SDL_AudioDeviceID, camera::SDL_CameraID, error::SDL_GetError, events::{SDL_Event, SDL_EventType, SDL_PollEvent}, init::{SDL_Init, SDL_InitFlags, SDL_Quit}, joystick::{SDL_HAT_LEFT, SDL_JoystickID}, keyboard::SDL_KeyboardID, keycode::{SDL_Keycode, SDL_Keymod}, mouse::{SDL_MouseButtonFlags, SDL_MouseID, SDL_MouseWheelDirection}, pen::{SDL_PenAxis, SDL_PenDeviceType, SDL_PenID, SDL_PenInputFlags}, power::SDL_PowerState, scancode::SDL_Scancode, sensor::SDL_SensorID, touch::{SDL_FingerID, SDL_TouchID}, video::{SDL_CreateWindow, SDL_DisplayID, SDL_Window, SDL_WindowFlags, SDL_WindowID}};
+use ash::vk;
+use sdl3_sys::{audio::SDL_AudioDeviceID, camera::SDL_CameraID, error::SDL_GetError, events::{SDL_Event, SDL_EventType, SDL_PollEvent}, init::{SDL_Init, SDL_InitFlags, SDL_Quit}, joystick::{SDL_HAT_LEFT, SDL_JoystickID}, keyboard::SDL_KeyboardID, keycode::{SDL_Keycode, SDL_Keymod}, mouse::{SDL_MouseButtonFlags, SDL_MouseID, SDL_MouseWheelDirection}, pen::{SDL_PenAxis, SDL_PenDeviceType, SDL_PenID, SDL_PenInputFlags}, power::SDL_PowerState, scancode::SDL_Scancode, sensor::SDL_SensorID, touch::{SDL_FingerID, SDL_TouchID}, video::{SDL_CreateWindow, SDL_DisplayID, SDL_DisplayMode, SDL_GetWindowID, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow, SDL_SetWindowFullscreen, SDL_SetWindowFullscreenMode, SDL_SetWindowSize, SDL_SetWindowTitle, SDL_ShowWindow, SDL_Window, SDL_WindowFlags, SDL_WindowID}, vulkan::SDL_Vulkan_CreateSurface};
 
 pub type InitFlags = SDL_InitFlags;
 pub type WindowFlags = SDL_WindowFlags;
@@ -25,7 +26,10 @@ pub type PenID = SDL_PenID;
 pub type PenInputFlags = SDL_PenInputFlags;
 pub type PenDeviceType = SDL_PenDeviceType;
 pub type PenAxis = SDL_PenAxis;
+pub type DisplayMode = SDL_DisplayMode;
+pub type SDLResult<T> = Result<T, String>;
 
+#[derive(Debug)]
 pub enum Event {
     Common { event_type: u32, timestamp: u64, },
     Display { event_type: EventType, timestamp: u64, display_id: DisplayID, data_1: i32, data_2: i32, },
@@ -240,12 +244,105 @@ impl Iterator for EventIterator {
 
 pub struct Context;
 
+#[derive(Clone)]
 pub struct Window {
     handle: *mut SDL_Window
 }
 
+impl Window {
+    pub fn set_title(&self, title: &str) -> SDLResult<()> {
+        unsafe {
+            if !SDL_SetWindowTitle(self.handle, CString::from_str(title).unwrap().as_ptr()) {
+                Err(get_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    
+    pub fn set_size(&self, width: i32, height: i32) -> SDLResult<()> {
+        unsafe {
+            if !SDL_SetWindowSize(self.handle, width, height) {
+                Err(get_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    
+    pub fn set_fullscreen_mode(&self, mode: DisplayMode) -> SDLResult<()> {
+        unsafe {
+            if !SDL_SetWindowFullscreenMode(self.handle, std::ptr::from_ref(&mode)) {
+                Err(get_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    
+    pub fn set_fullscreen(&self, fullscreen: bool) -> SDLResult<()> {
+        unsafe {
+            if !SDL_SetWindowFullscreen(self.handle, fullscreen) {
+                Err(get_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    
+    pub fn set_visible(&self, visible: bool) -> SDLResult<()> {
+        unsafe {
+            if visible {
+                if !SDL_ShowWindow(self.handle) {
+                    Err(get_error())
+                } else {
+                    Ok(())
+                }
+            } else {
+                if !SDL_HideWindow(self.handle) {
+                    Err(get_error())
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+    
+    pub fn create_surface(&self, instance: vk::Instance) -> SDLResult<vk::SurfaceKHR> {
+        unsafe {
+            let mut surface = vk::SurfaceKHR::default();
+        
+            if !SDL_Vulkan_CreateSurface(self.handle, instance, std::ptr::null(), std::ptr::from_mut(&mut surface)) {
+                Err(get_error())
+            } else {
+                Ok(surface)
+            }
+        }
+    }
+    
+    pub fn id(&self) -> WindowID {        
+        unsafe {
+            SDL_GetWindowID(self.handle)
+        }
+    }
+    
+    /// pixel size of the current window
+    pub fn pixel_size(&self) -> SDLResult<(i32, i32)> {
+        unsafe {
+            let mut x = 0;
+            let mut y = 0;
+            
+            if !SDL_GetWindowSizeInPixels(self.handle, std::ptr::from_mut(&mut x), std::ptr::from_mut(&mut y)) {
+                Err(get_error())
+            } else {
+                Ok((x, y))
+            }
+        }
+    }
+}
+
 impl Context {
-    pub fn new(flags: InitFlags) -> Result<Self, String> {
+    pub fn new(flags: InitFlags) -> SDLResult<Self> {
         unsafe {
             if !SDL_Init(flags) {
                 Err(get_error())
@@ -255,7 +352,7 @@ impl Context {
         }
     }
     
-    pub fn create_window(&self, title: &str, width: i32, height: i32, flags: WindowFlags) -> Result<Window, String> {
+    pub fn create_window(&self, title: &str, width: i32, height: i32, flags: WindowFlags) -> SDLResult<Window> {
         unsafe {
             let handle = SDL_CreateWindow(CString::from_str(title).unwrap().as_ptr(), width, height, flags);
             if handle.is_null() {
@@ -273,6 +370,9 @@ impl Context {
 
 impl Drop for Context {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        println!("dropping SDL context");
+        
         unsafe {
             SDL_Quit();
         }
@@ -286,13 +386,13 @@ fn get_error() -> String {
 
 fn string_vec_from_const_ptr_array(ptr: *const *const i8, length: usize) -> Vec<String> {
     unsafe {
-        ptr.cast_slice(length).as_ref().unwrap().iter().map(|&char_ptr| CStr::from_ptr(char_ptr).to_str().unwrap().to_string()).collect()
+        ptr.cast_slice(length).as_ref().map_or_else(Vec::new, |slice| slice.iter().map(|&char_ptr| CStr::from_ptr(char_ptr).to_str().unwrap().to_string()).collect())
     }
 }
 
 fn string_vec_from_mut_ptr_array(ptr: *mut *const i8, length: usize) -> Vec<String> {
     unsafe {
-        ptr.cast_slice(length).as_ref().unwrap().iter().map(|&char_ptr| CStr::from_ptr(char_ptr).to_str().unwrap().to_string()).collect()
+        ptr.cast_slice(length).as_ref().map_or_else(Vec::new, |slice| slice.iter().map(|&char_ptr| CStr::from_ptr(char_ptr).to_str().unwrap().to_string()).collect())
     }
 }
 

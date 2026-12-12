@@ -12,6 +12,7 @@ pub struct GraphicsPipeline {
 
 impl Drop for GraphicsPipeline {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping graphics pipeline");
         
         unsafe {

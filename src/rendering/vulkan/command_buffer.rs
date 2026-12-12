@@ -11,6 +11,7 @@ pub struct CommandBuffer {
 
 impl Drop for CommandBuffer {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping command buffer");
         
         unsafe {

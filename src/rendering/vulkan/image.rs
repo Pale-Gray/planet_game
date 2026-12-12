@@ -17,6 +17,7 @@ pub struct Image {
 
 impl Drop for Image {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping image");
         
         unsafe {

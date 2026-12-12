@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ash::{khr, vk};
+use sdl3_sys::vulkan::SDL_Vulkan_DestroySurface;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::rendering::{Context, vulkan::{Image, ImageView}};
@@ -18,6 +19,7 @@ pub struct Swapchain {
 
 impl Drop for Swapchain {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping swapchain");
         
         unsafe {
@@ -33,18 +35,15 @@ impl Drop for Swapchain {
 impl Swapchain {
     pub fn new(context: Arc<Context>) -> Result<Arc<Self>, vk::Result> {
         unsafe {
+            let (window_width, window_height) = context.window().pixel_size().unwrap();
+            
             let surface_instance = khr::surface::Instance::new(context.entry(), context.instance());
             
             let extent = vk::Extent2D::default()
-                .width(context.window().inner_size().width)
-                .height(context.window().inner_size().height);
+                .width(window_width as u32)
+                .height(window_height as u32);
             
-            let surface_handle = ash_window::create_surface(
-                context.entry(),
-                context.instance(),
-                context.window().display_handle().unwrap().as_raw(),
-                context.window().window_handle().unwrap().as_raw(),
-                None)?;
+            let surface_handle = context.window().create_surface(context.instance().handle()).unwrap();
                 
             let surface_capabilities = surface_instance.get_physical_device_surface_capabilities(*context.physical_device(), surface_handle)?;
             

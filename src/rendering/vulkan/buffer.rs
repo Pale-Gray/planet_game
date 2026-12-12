@@ -29,6 +29,7 @@ pub struct Buffer<T> {
 
 impl<T> Drop for Buffer<T> {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping buffer");
         
         unsafe {

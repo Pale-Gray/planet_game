@@ -8,6 +8,7 @@ pub struct Instance {
 
 impl Drop for Instance {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping instance");
         
         unsafe {

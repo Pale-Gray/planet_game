@@ -11,6 +11,7 @@ pub struct Fence {
 
 impl Drop for Fence {
     fn drop(&mut self) {
+        #[cfg(debug_assertions)]
         println!("dropping fence");
         
         unsafe {
