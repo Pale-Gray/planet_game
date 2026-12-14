@@ -1,4 +1,4 @@
-use std::{marker::PhantomData, sync::Arc};
+use std::{ffi::c_void, marker::PhantomData, sync::Arc};
 
 use ash::vk;
 use vk_mem::Alloc;
@@ -11,7 +11,6 @@ macro_rules! default_usages {
         vk::BufferUsageFlags::STORAGE_BUFFER |
         vk::BufferUsageFlags::INDEX_BUFFER |
         vk::BufferUsageFlags::VERTEX_BUFFER |
-        vk::BufferUsageFlags::INDIRECT_BUFFER |
         vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
     };
 }
@@ -48,7 +47,7 @@ impl<T> Buffer<T> {
                 .usage(default_usages!());
             
             let buffer_allocation_info = vk_mem::AllocationCreateInfo {
-                flags: vk_mem::AllocationCreateFlags::DEDICATED_MEMORY,
+                flags: vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE | vk_mem::AllocationCreateFlags::HOST_ACCESS_ALLOW_TRANSFER_INSTEAD | vk_mem::AllocationCreateFlags::DEDICATED_MEMORY,
                 usage: vk_mem::MemoryUsage::Auto,
                 ..Default::default()
             };
@@ -80,7 +79,7 @@ impl<T> Buffer<T> {
                 .usage(default_usages!());
             
             let buffer_allocation_info = vk_mem::AllocationCreateInfo {
-                flags: vk_mem::AllocationCreateFlags::DEDICATED_MEMORY,
+                flags: vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE | vk_mem::AllocationCreateFlags::HOST_ACCESS_ALLOW_TRANSFER_INSTEAD | vk_mem::AllocationCreateFlags::DEDICATED_MEMORY,
                 usage: vk_mem::MemoryUsage::Auto,
                 ..Default::default()
             };
@@ -124,8 +123,8 @@ impl<T> Buffer<T> {
             
             let allocation_info = context.allocator().get_allocation_info(&allocation);
             
-            std::ptr::copy_nonoverlapping(std::ptr::from_ref(&slice).cast(), allocation_info.mapped_data, buffer_size);
-            
+            allocation_info.mapped_data.copy_from_nonoverlapping(slice.as_ptr() as *const c_void, buffer_size);
+                        
             let device_address_info = vk::BufferDeviceAddressInfo::default()
                 .buffer(handle);
             
@@ -184,5 +183,9 @@ impl<T> Buffer<T> {
             self.context.device().queue_submit(*self.context.graphics_queue().handle(), &submits, *fence.handle()).unwrap();
             self.context.device().wait_for_fences(&[*fence.handle()], true, u64::MAX).unwrap();
         }
+    }
+    
+    pub fn device_address(&self) -> vk::DeviceAddress {
+        self.device_address
     }
 }

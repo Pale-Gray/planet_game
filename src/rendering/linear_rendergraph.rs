@@ -195,6 +195,7 @@ pub struct RendergraphPass {
     swapchain: Arc<Swapchain>,
     command_buffer: Arc<CommandBuffer>,
     current_viewport: vk::Viewport,
+    current_graphics_pipeline: Option<Arc<GraphicsPipeline>>,
 }
 
 impl RendergraphPass {
@@ -204,6 +205,7 @@ impl RendergraphPass {
             swapchain,
             command_buffer,
             current_viewport: vk::Viewport::default(),
+            current_graphics_pipeline: None,
         }
     }
     
@@ -318,12 +320,14 @@ impl RendergraphPass {
             self.context.device().cmd_bind_pipeline(*self.command_buffer.handle(), vk::PipelineBindPoint::GRAPHICS, *graphics_pipeline.handle());
         }
         
+        self.current_graphics_pipeline = Some(graphics_pipeline.clone());
+        
         self
     }
     
-    pub fn bind_image_descriptor_set(&mut self, descriptor_set: &Arc<ImageDescriptorSet>, graphics_pipeline: &Arc<GraphicsPipeline>) -> &mut Self {
+    pub fn bind_image_descriptor_set(&mut self, descriptor_set: &Arc<ImageDescriptorSet>) -> &mut Self {
         unsafe {
-            self.context.device().cmd_bind_descriptor_sets(*self.command_buffer.handle(), vk::PipelineBindPoint::GRAPHICS, *graphics_pipeline.layout(), 0, &[*descriptor_set.handle()], &[]);
+            self.context.device().cmd_bind_descriptor_sets(*self.command_buffer.handle(), vk::PipelineBindPoint::GRAPHICS, *self.current_graphics_pipeline.as_ref().expect("Pass currently has no bound graphics pipeline").layout(), 0, &[*descriptor_set.handle()], &[]);
         }
         
         self
@@ -340,6 +344,16 @@ impl RendergraphPass {
     pub fn draw_indexed(&mut self, index_count: u32, instance_count: u32) -> &mut Self {
         unsafe {
             self.context.device().cmd_draw_indexed(*self.command_buffer.handle(), index_count, instance_count, 0, 0, 0);
+        }
+        
+        self
+    }
+    
+    pub fn push_constants<T>(&mut self, values: &[T]) -> &mut Self {
+        unsafe {
+            let values = values.as_ptr().cast::<u8>().cast_slice(size_of_val(values));
+            
+            self.context.device().cmd_push_constants(*self.command_buffer.handle(), *self.current_graphics_pipeline.as_ref().expect("Pass currently has no bound graphics pipeline").layout(), vk::ShaderStageFlags::VERTEX, 0, &*values);
         }
         
         self

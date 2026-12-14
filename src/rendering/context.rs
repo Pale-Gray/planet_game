@@ -112,6 +112,7 @@ impl Context {
                 .dynamic_rendering(true);
             
             let mut enabled_device_features_vk12 = vk::PhysicalDeviceVulkan12Features::default()
+                .scalar_block_layout(true)
                 .descriptor_indexing(true)
                 .shader_sampled_image_array_non_uniform_indexing(true)
                 .descriptor_binding_variable_descriptor_count(true)

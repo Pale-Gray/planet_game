@@ -1,20 +1,39 @@
 #version 460
 
-vec3 vertices[3] = {
-    vec3(0.0, -0.5, 0.0),
-    vec3(0.5, 0.5, 0.0),
-    vec3(-0.5, 0.5, 0.0),
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+struct Rect {
+    vec2 position;
+    vec2 size;
 };
 
-vec3 colors[3] = {
-    vec3(1.0, 0.0, 0.0),
-    vec3(0.0, 1.0, 0.0),
-    vec3(0.0, 0.0, 1.0),
+layout (buffer_reference, scalar, buffer_reference_align = 8) readonly buffer RectangleBuffer {
+    Rect rects[];
 };
 
-layout (location = 0) out vec3 v_color;
+layout (buffer_reference, scalar, buffer_reference_align = 8) readonly buffer ShaderDataBuffer {
+    RectangleBuffer rect_buffer;
+    mat4 projection;
+};
+
+layout (push_constant, scalar) uniform UniformData {
+    ShaderDataBuffer shader_data_buffer;
+} uniform_data;
+
+vec2 size_muls[6] = {
+    vec2(0, 0),
+    vec2(1, 0),
+    vec2(1, 1),
+    vec2(1, 1),
+    vec2(0, 1),
+    vec2(0, 0)
+};
 
 void main() {
-    v_color = colors[gl_VertexIndex];
-    gl_Position = vec4(vertices[gl_VertexIndex], 1.0);
+    vec2 position = uniform_data.shader_data_buffer.rect_buffer.rects[0].position + (uniform_data.shader_data_buffer.rect_buffer.rects[0].size * size_muls[gl_VertexIndex]);
+    
+    mat4 proj = uniform_data.shader_data_buffer.projection;
+    
+    gl_Position = proj * vec4(position, 0.0, 1.0);
 }

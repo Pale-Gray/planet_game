@@ -1,7 +1,7 @@
 use std::{ffi::{CStr, CString}, os::raw::c_void, str::FromStr};
 
 use ash::vk;
-use sdl3_sys::{audio::SDL_AudioDeviceID, camera::SDL_CameraID, error::SDL_GetError, events::{SDL_Event, SDL_EventType, SDL_PollEvent}, init::{SDL_Init, SDL_InitFlags, SDL_Quit}, joystick::{SDL_HAT_LEFT, SDL_JoystickID}, keyboard::SDL_KeyboardID, keycode::{SDL_Keycode, SDL_Keymod}, mouse::{SDL_MouseButtonFlags, SDL_MouseID, SDL_MouseWheelDirection}, pen::{SDL_PenAxis, SDL_PenDeviceType, SDL_PenID, SDL_PenInputFlags}, power::SDL_PowerState, rect::SDL_Rect, scancode::SDL_Scancode, sensor::SDL_SensorID, stdinc::SDL_free, touch::{SDL_FingerID, SDL_TouchID}, video::{SDL_CreateWindow, SDL_DisplayID, SDL_DisplayMode, SDL_GetDisplayBounds, SDL_GetDisplays, SDL_GetPrimaryDisplay, SDL_GetWindowID, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow, SDL_SetWindowFullscreen, SDL_SetWindowFullscreenMode, SDL_SetWindowSize, SDL_SetWindowTitle, SDL_ShowWindow, SDL_Window, SDL_WindowFlags, SDL_WindowID}, vulkan::SDL_Vulkan_CreateSurface};
+use sdl3_sys::{audio::SDL_AudioDeviceID, camera::SDL_CameraID, error::SDL_GetError, events::{SDL_Event, SDL_EventType, SDL_PollEvent}, hints::{SDL_HINT_VIDEO_DRIVER, SDL_SetHint}, init::{SDL_Init, SDL_InitFlags, SDL_Quit}, joystick::{SDL_HAT_LEFT, SDL_JoystickID}, keyboard::{SDL_GetKeyName, SDL_KeyboardID}, keycode::{SDL_Keycode, SDL_Keymod}, mouse::{SDL_MouseButtonFlags, SDL_MouseID, SDL_MouseWheelDirection}, pen::{SDL_PenAxis, SDL_PenDeviceType, SDL_PenID, SDL_PenInputFlags}, power::SDL_PowerState, rect::SDL_Rect, scancode::SDL_Scancode, sensor::SDL_SensorID, stdinc::SDL_free, touch::{SDL_FingerID, SDL_TouchID}, video::{SDL_CreateWindow, SDL_DisplayID, SDL_DisplayMode, SDL_GetDisplayBounds, SDL_GetDisplays, SDL_GetPrimaryDisplay, SDL_GetWindowID, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow, SDL_SetWindowFullscreen, SDL_SetWindowFullscreenMode, SDL_SetWindowSize, SDL_SetWindowTitle, SDL_ShowWindow, SDL_Window, SDL_WindowFlags, SDL_WindowID}, vulkan::SDL_Vulkan_CreateSurface};
 
 pub type InitFlags = SDL_InitFlags;
 pub type WindowFlags = SDL_WindowFlags;
@@ -29,6 +29,18 @@ pub type PenAxis = SDL_PenAxis;
 pub type DisplayMode = SDL_DisplayMode;
 pub type Rect = SDL_Rect;
 pub type SDLResult<T> = Result<T, String>;
+
+pub trait KeyName {
+    fn name(&self) -> String;
+}
+
+impl KeyName for Keycode {
+    fn name(&self) -> String {
+        unsafe {
+            string_from_ptr(SDL_GetKeyName(*self))
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum Event {
