@@ -39,5 +39,3 @@ pub use instance::*;
 
 mod device;
 pub use device::*;
-
-

@@ -1,7 +1,7 @@
 use crate::planet_game::PlanetGame;
 
-mod rendering;
 mod planet_game;
+mod rendering;
 mod sdl;
 
 fn main() {

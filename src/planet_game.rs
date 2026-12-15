@@ -4,7 +4,13 @@ use ash::vk;
 use glam::{Mat4, Vec2, camera};
 use shaderc::ShaderKind;
 
-use crate::{rendering::{Context, LinearRendergraph, vulkan::{Buffer, GraphicsPipeline, ShaderModule, Swapchain}}, sdl::{self, KeyName}};
+use crate::{
+    rendering::{
+        Context, LinearRendergraph,
+        vulkan::{Buffer, GraphicsPipeline, ShaderModule, Swapchain},
+    },
+    sdl::{self, KeyName},
+};
 
 #[repr(C)]
 struct Rect {
@@ -48,23 +54,40 @@ pub struct PlanetGame {
 }
 
 impl PlanetGame {
-    pub fn new() -> Self {        
-        let sdl_context = sdl::Context::new(sdl::InitFlags::VIDEO).expect("failed to create SDL context");
+    pub fn new() -> Self {
+        let sdl_context =
+            sdl::Context::new(sdl::InitFlags::VIDEO).expect("failed to create SDL context");
         let primary_display = sdl_context.get_primary_display().unwrap();
         let sdl::Rect { x: _, y: _, w, h } = primary_display.rect().unwrap();
-        
-        let window = sdl_context.create_window("Planet Game", w / 2, h / 2, sdl::WindowFlags::RESIZABLE | sdl::WindowFlags::VULKAN ).expect("failed to create SDL window");
+
+        let window = sdl_context
+            .create_window(
+                "Planet Game",
+                w / 2,
+                h / 2,
+                sdl::WindowFlags::RESIZABLE | sdl::WindowFlags::VULKAN,
+            )
+            .expect("failed to create SDL window");
         let graphics_context = Context::from_window(&window).unwrap();
         let swapchain = Swapchain::new(graphics_context.clone()).unwrap();
-        let linear_rendergraph = LinearRendergraph::new(graphics_context.clone(), swapchain.clone());
-        
+        let linear_rendergraph =
+            LinearRendergraph::new(graphics_context.clone(), swapchain.clone());
+
         let shader_modules = [
-            ShaderModule::new(graphics_context.clone(), ShaderKind::Vertex, "vert.glsl").unwrap(),
-            ShaderModule::new(graphics_context.clone(), ShaderKind::Fragment, "frag.glsl").unwrap(),
+            ShaderModule::new(
+                graphics_context.clone(),
+                ShaderKind::Vertex,
+                ["some", "path", "to", "file.txt"].iter().collect(),
+            )
+            .unwrap(),
+            ShaderModule::new(
+                graphics_context.clone(),
+                ShaderKind::Fragment,
+                "frag.glsl".into(),
+            )
+            .unwrap(),
         ];
-        
-        // let graphics_pipeline = GraphicsPipeline::basic(graphics_context.clone(), &shader_modules, &[], &[swapchain.image_format()], swapchain.depth_format()).unwrap();
-        
+
         let graphics_pipeline = GraphicsPipeline::builder(graphics_context.clone())
             .with_push_constant_range(vk::ShaderStageFlags::VERTEX, size_of::<u64>())
             .with_shader_module(shader_modules[0].clone())
@@ -81,21 +104,20 @@ impl PlanetGame {
             .with_front_face(vk::FrontFace::CLOCKWISE)
             .build()
             .unwrap();
-        
-        let rects = [
-            Rect::new(0.0, 0.0, 50.0, 50.0),
-        ];
-        
+
+        let rects = [Rect::new(0.0, 0.0, 50.0, 50.0)];
+
         let rect_data_buffer = Buffer::from_slice(graphics_context.clone(), &rects).unwrap();
-        
-        let datas = [
-            ShaderData::new(rect_data_buffer.device_address(), camera::lh::proj::vulkan::orthographic(0.0, w as f32, h as f32, 0.0, 0.0, 100.0)),
-        ];
-        
+
+        let datas = [ShaderData::new(
+            rect_data_buffer.device_address(),
+            camera::lh::proj::vulkan::orthographic(0.0, w as f32, h as f32, 0.0, 0.0, 100.0),
+        )];
+
         let shader_data_buffer = Buffer::from_slice(graphics_context.clone(), &datas).unwrap();
-        
+
         window.set_visible(true).unwrap();
-        
+
         Self {
             sdl_context,
             window,
@@ -107,34 +129,58 @@ impl PlanetGame {
             rect_data_buffer,
         }
     }
-    
+
     pub fn run(&mut self) {
         let mut running = true;
         while running {
             let (window_width, window_height) = self.window.pixel_size().unwrap();
             let (window_width, window_height) = (window_width as f32, window_height as f32);
-            
+
             for event in self.sdl_context.events() {
                 match event {
-                    sdl::Event::Quit { event_type: _, timestamp: _ } => {
+                    sdl::Event::Quit {
+                        event_type: _,
+                        timestamp: _,
+                    } => {
                         println!("quitting game");
                         running = false;
-                    },
-                    sdl::Event::Keyboard { event_type: _, timestamp: _, window_id: _, which: _, scancode: _, key, modifiers: _, raw: _, down: true, repeat: false } => {
+                    }
+                    sdl::Event::Keyboard {
+                        event_type: _,
+                        timestamp: _,
+                        window_id: _,
+                        which: _,
+                        scancode: _,
+                        key,
+                        modifiers: _,
+                        raw: _,
+                        down: true,
+                        repeat: false,
+                    } => {
                         println!("Key {} was pressed", key.name());
-                    },
-                    sdl::Event::Keyboard { event_type: _, timestamp: _, window_id: _, which: _, scancode: _, key, modifiers: _, raw: _, down: false, repeat: _ } => {
+                    }
+                    sdl::Event::Keyboard {
+                        event_type: _,
+                        timestamp: _,
+                        window_id: _,
+                        which: _,
+                        scancode: _,
+                        key,
+                        modifiers: _,
+                        raw: _,
+                        down: false,
+                        repeat: _,
+                    } => {
                         println!("Key {} was released", key.name());
                     }
-                    _ => ()
+                    _ => (),
                 }
             }
-            
+
             self.linear_rendergraph
                 .start()
                 .with_pass(None, |pass| {
-                    pass
-                        .bind_graphics_pipeline(&self.graphics_pipeline)
+                    pass.bind_graphics_pipeline(&self.graphics_pipeline)
                         .set_scissor(window_width, window_height)
                         .set_viewport(window_width, window_height, 0.0, 1.0)
                         .clear_color_attachment(0, 0.20, 0.15, 0.65, 1.0)
