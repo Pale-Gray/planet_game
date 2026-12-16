@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
 use ash::vk;
-use glam::{Mat4, Vec2, camera};
+use glam::{Mat3, Mat4, Vec2, Vec3, camera};
 use shaderc::ShaderKind;
 
 use crate::{
     rendering::{
         Context, LinearRendergraph,
-        vulkan::{Buffer, GraphicsPipeline, ShaderModule, Swapchain},
+        vulkan::{
+            Buffer, GraphicsPipeline, Image, ImageDescriptorSet, ImageView, ShaderModule, Swapchain,
+        },
     },
     sdl::{self, KeyName},
 };
@@ -30,15 +32,39 @@ impl Rect {
 #[repr(C, packed)]
 struct ShaderData {
     rects: vk::DeviceAddress,
-    projection_matrix: Mat4,
+    camera_position: Vec3,
+    camera_rotation: Mat3,
+    camera_projection: Mat4,
 }
 
 impl ShaderData {
-    pub fn new(rects: vk::DeviceAddress, projection_matrix: Mat4) -> Self {
+    pub fn new() -> Self {
         Self {
-            rects,
-            projection_matrix,
+            rects: vk::DeviceAddress::default(),
+            camera_position: Vec3::default(),
+            camera_rotation: Mat3::default(),
+            camera_projection: Mat4::default(),
         }
+    }
+}
+
+struct Camera {
+    pub position: Vec3,
+    pub rotation: Vec3,
+    pub fov: f32,
+}
+
+impl Camera {
+    pub fn new() -> Self {
+        Self {
+            position: Vec3::default(),
+            rotation: Vec3::default(),
+            fov: 60.0,
+        }
+    }
+
+    pub fn rotation_matrix(&self) -> Mat3 {
+        Mat3::default().mul_mat3(&Mat3::from_rotation_z(self.rotation.z))
     }
 }
 
@@ -47,10 +73,15 @@ pub struct PlanetGame {
     graphics_context: Arc<Context>,
     linear_rendergraph: LinearRendergraph,
     graphics_pipeline: Arc<GraphicsPipeline>,
+    post_process_pipeline: Arc<GraphicsPipeline>,
     window: sdl::Window,
     sdl_context: sdl::Context,
+    image: Arc<Image>,
+    image_view: Arc<ImageView>,
     shader_data_buffer: Arc<Buffer<ShaderData>>,
     rect_data_buffer: Arc<Buffer<Rect>>,
+    image_descriptor_set: Arc<ImageDescriptorSet>,
+    camera: Camera,
 }
 
 impl PlanetGame {
@@ -77,7 +108,7 @@ impl PlanetGame {
             ShaderModule::new(
                 graphics_context.clone(),
                 ShaderKind::Vertex,
-                ["some", "path", "to", "file.txt"].iter().collect(),
+                "vert.glsl".into(),
             )
             .unwrap(),
             ShaderModule::new(
@@ -89,32 +120,83 @@ impl PlanetGame {
         ];
 
         let graphics_pipeline = GraphicsPipeline::builder(graphics_context.clone())
-            .with_push_constant_range(vk::ShaderStageFlags::VERTEX, size_of::<u64>())
-            .with_shader_module(shader_modules[0].clone())
-            .with_shader_module(shader_modules[1].clone())
+            .with_push_constant_ranges(vec![
+                vk::PushConstantRange::default()
+                    .stage_flags(vk::ShaderStageFlags::VERTEX)
+                    .size(size_of::<vk::DeviceAddress>() as u32),
+            ])
+            .with_shader_modules(shader_modules.into_iter().collect())
             .with_viewport_count(1)
             .with_scissor_count(1)
-            .with_dynamic_state(vk::DynamicState::SCISSOR)
-            .with_dynamic_state(vk::DynamicState::VIEWPORT)
-            .with_color_attachment_format(swapchain.image_format())
+            .with_dynamic_states(vec![vk::DynamicState::SCISSOR, vk::DynamicState::VIEWPORT])
+            .with_color_attachment_formats(vec![swapchain.image_format()])
             .with_depth_attachment_format(swapchain.depth_format())
             .with_depth_state(true, true, vk::CompareOp::LESS_OR_EQUAL)
-            .with_cull_mode(vk::CullModeFlags::BACK)
+            .with_cull_mode(vk::CullModeFlags::NONE)
             .with_line_width(1.0)
             .with_front_face(vk::FrontFace::CLOCKWISE)
             .build()
             .unwrap();
 
-        let rects = [Rect::new(0.0, 0.0, 50.0, 50.0)];
+        let shader_modules = [
+            ShaderModule::new(
+                graphics_context.clone(),
+                ShaderKind::Vertex,
+                "post_process.vert".into(),
+            )
+            .unwrap(),
+            ShaderModule::new(
+                graphics_context.clone(),
+                ShaderKind::Fragment,
+                "post_process.frag".into(),
+            )
+            .unwrap(),
+        ];
+
+        let (window_width, window_height) = window.pixel_size().unwrap();
+
+        let image = Image::new(
+            graphics_context.clone(),
+            vk::Format::B8G8R8A8_SRGB,
+            window_width as u32,
+            window_height as u32,
+        )
+        .unwrap();
+
+        let image_view = ImageView::new(graphics_context.clone(), &image).unwrap();
+
+        let image_descriptor_set = ImageDescriptorSet::builder(graphics_context.clone())
+            .add_image("image", &image)
+            .build()
+            .unwrap();
+
+        let post_process_pipeline = GraphicsPipeline::builder(graphics_context.clone())
+            .with_image_descriptor_sets(vec![&image_descriptor_set])
+            .with_push_constant_ranges(vec![
+                vk::PushConstantRange::default()
+                    .stage_flags(vk::ShaderStageFlags::VERTEX)
+                    .size(size_of::<vk::DeviceAddress>() as u32),
+            ])
+            .with_shader_modules(shader_modules.into_iter().collect())
+            .with_viewport_count(1)
+            .with_scissor_count(1)
+            .with_dynamic_states(vec![vk::DynamicState::SCISSOR, vk::DynamicState::VIEWPORT])
+            .with_color_attachment_formats(vec![swapchain.image_format()])
+            .with_depth_attachment_format(swapchain.depth_format())
+            .with_depth_state(false, false, vk::CompareOp::LESS_OR_EQUAL)
+            .with_cull_mode(vk::CullModeFlags::NONE)
+            .with_line_width(1.0)
+            .with_front_face(vk::FrontFace::CLOCKWISE)
+            .build()
+            .unwrap();
+
+        let camera = Camera::new();
+
+        let rects = [Rect::new(0.0, 0.0, 1.0, 1.0)];
 
         let rect_data_buffer = Buffer::from_slice(graphics_context.clone(), &rects).unwrap();
 
-        let datas = [ShaderData::new(
-            rect_data_buffer.device_address(),
-            camera::lh::proj::vulkan::orthographic(0.0, w as f32, h as f32, 0.0, 0.0, 100.0),
-        )];
-
-        let shader_data_buffer = Buffer::from_slice(graphics_context.clone(), &datas).unwrap();
+        let shader_data_buffer = Buffer::sized(graphics_context.clone(), 1).unwrap();
 
         window.set_visible(true).unwrap();
 
@@ -125,8 +207,13 @@ impl PlanetGame {
             swapchain,
             linear_rendergraph,
             graphics_pipeline,
+            post_process_pipeline,
             shader_data_buffer,
             rect_data_buffer,
+            camera,
+            image,
+            image_view,
+            image_descriptor_set,
         }
     }
 
@@ -177,15 +264,44 @@ impl PlanetGame {
                 }
             }
 
+            let data = [ShaderData {
+                rects: self.rect_data_buffer.device_address(),
+                camera_position: self.camera.position,
+                camera_rotation: Mat3::from_euler(
+                    glam::EulerRot::XYZ,
+                    0.0,
+                    0.0,
+                    self.camera.rotation.z.to_radians(),
+                ),
+                camera_projection: camera::rh::proj::vulkan::perspective(
+                    self.camera.fov.to_radians(),
+                    window_width / window_height,
+                    0.1,
+                    1000.0,
+                ),
+            }];
+
+            self.camera.rotation.z += 1.0;
+
+            self.shader_data_buffer.update(0, &data);
+
             self.linear_rendergraph
                 .start()
-                .with_pass(None, |pass| {
+                .with_pass(Some(vec![(&self.image, &self.image_view)]), |pass| {
                     pass.bind_graphics_pipeline(&self.graphics_pipeline)
                         .set_scissor(window_width, window_height)
                         .set_viewport(window_width, window_height, 0.0, 1.0)
                         .clear_color_attachment(0, 0.20, 0.15, 0.65, 1.0)
+                        .clear_depth_attachment()
                         .push_constants(&[self.shader_data_buffer.device_address()])
                         .draw(6, 1);
+                })
+                .with_pass(None, |pass| {
+                    pass.bind_graphics_pipeline(&self.post_process_pipeline)
+                        .set_scissor(window_width, window_height)
+                        .set_viewport(window_width, window_height, 0.0, 1.0)
+                        .bind_image_descriptor_set(&self.image_descriptor_set)
+                        .draw(3, 1);
                 })
                 .end()
                 .present();

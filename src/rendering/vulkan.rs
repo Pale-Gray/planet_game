@@ -1,3 +1,4 @@
+use crate::rendering::Context;
 use ash::{khr, vk};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -8,7 +9,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use vk_mem::Alloc;
 
-use crate::rendering::Context;
+pub trait Handle {
+    type Handle;
+
+    fn handle(&self) -> Self::Handle;
+}
 
 pub struct Queue {
     handle: vk::Queue,
@@ -27,8 +32,8 @@ impl Queue {
         }
     }
 
-    pub fn handle(&self) -> &vk::Queue {
-        &self.handle
+    pub fn handle(&self) -> vk::Queue {
+        self.handle
     }
 
     pub fn family_index(&self) -> u32 {
@@ -54,9 +59,9 @@ impl Drop for Swapchain {
 
         unsafe {
             let swapchain_device =
-                khr::swapchain::Device::new(self.context.instance(), self.context.device());
+                khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
             let surface_instance =
-                khr::surface::Instance::new(self.context.entry(), self.context.instance());
+                khr::surface::Instance::new(self.context.entry(), &self.context.instance());
 
             swapchain_device.destroy_swapchain(self.handle, None);
             surface_instance.destroy_surface(self.surface_handle, None);
@@ -69,7 +74,8 @@ impl Swapchain {
         unsafe {
             let (window_width, window_height) = context.window().pixel_size().unwrap();
 
-            let surface_instance = khr::surface::Instance::new(context.entry(), context.instance());
+            let surface_instance =
+                khr::surface::Instance::new(context.entry(), &context.instance());
 
             let extent = vk::Extent2D::default()
                 .width(window_width as u32)
@@ -85,7 +91,7 @@ impl Swapchain {
                 surface_handle,
             )?;
 
-            let swapchain_image_format = vk::Format::R8G8B8A8_SRGB;
+            let swapchain_image_format = vk::Format::B8G8R8A8_SRGB;
 
             let swapchain_create_info = vk::SwapchainCreateInfoKHR::default()
                 .surface(surface_handle)
@@ -100,7 +106,7 @@ impl Swapchain {
                 .present_mode(vk::PresentModeKHR::FIFO);
 
             let swapchain_device =
-                khr::swapchain::Device::new(context.instance(), context.device());
+                khr::swapchain::Device::new(&context.instance(), &context.device());
 
             let handle = swapchain_device.create_swapchain(&swapchain_create_info, None)?;
 
@@ -146,8 +152,8 @@ impl Swapchain {
         }
     }
 
-    pub fn handle(&self) -> &vk::SwapchainKHR {
-        &self.handle
+    pub fn handle(&self) -> vk::SwapchainKHR {
+        self.handle
     }
 
     pub fn image_count(&self) -> usize {
@@ -271,8 +277,8 @@ impl Image {
         })
     }
 
-    pub fn handle(&self) -> &vk::Image {
-        &self.handle
+    pub fn handle(&self) -> vk::Image {
+        self.handle
     }
 
     pub fn format(&self) -> vk::Format {
@@ -335,7 +341,7 @@ impl ImageView {
                 .layer_count(image.layer_count());
 
             let image_view_create_info = vk::ImageViewCreateInfo::default()
-                .image(*image.handle())
+                .image(image.handle())
                 .view_type(vk::ImageViewType::TYPE_2D)
                 .format(image.format())
                 .subresource_range(subresource_range);
@@ -353,8 +359,8 @@ impl ImageView {
         }
     }
 
-    pub fn handle(&self) -> &vk::ImageView {
-        &self.handle
+    pub fn handle(&self) -> vk::ImageView {
+        self.handle
     }
 
     pub fn subresource_range(&self) -> vk::ImageSubresourceRange {
@@ -422,8 +428,8 @@ impl Sampler {
         }
     }
 
-    pub fn handle(&self) -> &vk::Sampler {
-        &self.handle
+    pub fn handle(&self) -> vk::Sampler {
+        self.handle
     }
 }
 
@@ -457,8 +463,8 @@ impl Fence {
         }
     }
 
-    pub fn handle(&self) -> &vk::Fence {
-        &self.handle
+    pub fn handle(&self) -> vk::Fence {
+        self.handle
     }
 
     pub fn wait(&self) -> Result<(), vk::Result> {
@@ -503,8 +509,8 @@ impl Semaphore {
         }
     }
 
-    pub fn handle(&self) -> &vk::Semaphore {
-        &self.handle
+    pub fn handle(&self) -> vk::Semaphore {
+        self.handle
     }
 }
 
@@ -564,8 +570,8 @@ impl CommandBuffer {
         Ok(self)
     }
 
-    pub fn handle(&self) -> &vk::CommandBuffer {
-        &self.handle
+    pub fn handle(&self) -> vk::CommandBuffer {
+        self.handle
     }
 }
 
@@ -762,8 +768,8 @@ impl GraphicsPipeline {
         }
     }
 
-    pub fn handle(&self) -> &vk::Pipeline {
-        &self.handle
+    pub fn handle(&self) -> vk::Pipeline {
+        self.handle
     }
 
     pub fn layout(&self) -> &vk::PipelineLayout {
@@ -810,31 +816,26 @@ impl GraphicsPipelineBuilder {
         }
     }
 
-    pub fn with_push_constant_range(
+    pub fn with_push_constant_ranges(
         &mut self,
-        shader_stages: vk::ShaderStageFlags,
-        size: usize,
+        push_constant_ranges: Vec<vk::PushConstantRange>,
     ) -> &mut Self {
-        self.push_constant_ranges.push(
-            vk::PushConstantRange::default()
-                .stage_flags(shader_stages)
-                .size(size as u32),
-        );
+        self.push_constant_ranges = push_constant_ranges;
 
         self
     }
 
-    pub fn with_image_descriptor_set(
+    pub fn with_image_descriptor_sets(
         &mut self,
-        descriptor_set: &Arc<ImageDescriptorSet>,
+        descriptor_sets: Vec<&Arc<ImageDescriptorSet>>,
     ) -> &mut Self {
-        self.descriptor_set_layouts.push(*descriptor_set.layout());
+        self.descriptor_set_layouts = descriptor_sets.iter().map(|&set| set.layout()).collect();
 
         self
     }
 
-    pub fn with_shader_module(&mut self, shader_module: Arc<ShaderModule>) -> &mut Self {
-        self.shader_modules.push(shader_module);
+    pub fn with_shader_modules(&mut self, shader_modules: Vec<Arc<ShaderModule>>) -> &mut Self {
+        self.shader_modules = shader_modules;
 
         self
     }
@@ -851,8 +852,8 @@ impl GraphicsPipelineBuilder {
         self
     }
 
-    pub fn with_color_attachment_format(&mut self, format: vk::Format) -> &mut Self {
-        self.color_attachment_formats.push(format);
+    pub fn with_color_attachment_formats(&mut self, formats: Vec<vk::Format>) -> &mut Self {
+        self.color_attachment_formats = formats;
 
         self
     }
@@ -863,8 +864,8 @@ impl GraphicsPipelineBuilder {
         self
     }
 
-    pub fn with_dynamic_state(&mut self, dynamic_state: vk::DynamicState) -> &mut Self {
-        self.dynamic_states.push(dynamic_state);
+    pub fn with_dynamic_states(&mut self, dynamic_states: Vec<vk::DynamicState>) -> &mut Self {
+        self.dynamic_states = dynamic_states;
 
         self
     }
@@ -1059,12 +1060,12 @@ impl ImageDescriptorSet {
         ImageDescriptorSetBuilder::new(context)
     }
 
-    pub fn handle(&self) -> &vk::DescriptorSet {
-        &self.handle
+    pub fn handle(&self) -> vk::DescriptorSet {
+        self.handle
     }
 
-    pub fn layout(&self) -> &vk::DescriptorSetLayout {
-        &self.layout
+    pub fn layout(&self) -> vk::DescriptorSetLayout {
+        self.layout.clone()
     }
 
     pub fn get_info(&self, name: &str) -> Option<&ImageDescriptorInfo> {
@@ -1151,8 +1152,8 @@ impl ImageDescriptorSetBuilder {
 
                 descriptors.push(
                     vk::DescriptorImageInfo::default()
-                        .image_view(*descriptor_info.image_view.handle())
-                        .sampler(*descriptor_info.sampler.handle())
+                        .image_view(descriptor_info.image_view.handle())
+                        .sampler(descriptor_info.sampler.handle())
                         .image_layout(vk::ImageLayout::GENERAL),
                 );
 
@@ -1358,7 +1359,7 @@ impl<T> Buffer<T> {
 
         unsafe {
             self.context.device().cmd_copy_buffer(
-                *command_buffer.handle(),
+                command_buffer.handle(),
                 temp_buffer.handle,
                 self.handle,
                 &buffer_copy_regions,
@@ -1367,7 +1368,7 @@ impl<T> Buffer<T> {
 
         command_buffer.end().unwrap();
 
-        let command_buffers = [*command_buffer.handle()];
+        let command_buffers = [command_buffer.handle()];
 
         let submits = [vk::SubmitInfo::default().command_buffers(&command_buffers)];
 
@@ -1375,14 +1376,14 @@ impl<T> Buffer<T> {
             self.context
                 .device()
                 .queue_submit(
-                    *self.context.graphics_queue().handle(),
+                    self.context.graphics_queue().handle(),
                     &submits,
-                    *fence.handle(),
+                    fence.handle(),
                 )
                 .unwrap();
             self.context
                 .device()
-                .wait_for_fences(&[*fence.handle()], true, u64::MAX)
+                .wait_for_fences(&[fence.handle()], true, u64::MAX)
                 .unwrap();
         }
     }
@@ -1419,8 +1420,8 @@ impl Instance {
         }
     }
 
-    pub fn handle(&self) -> &ash::Instance {
-        &self.handle
+    pub fn handle(&self) -> ash::Instance {
+        self.handle.clone()
     }
 }
 
@@ -1455,7 +1456,7 @@ impl Device {
         }
     }
 
-    pub fn handle(&self) -> &ash::Device {
-        &self.handle
+    pub fn handle(&self) -> ash::Device {
+        self.handle.clone()
     }
 }
