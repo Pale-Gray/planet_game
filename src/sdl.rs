@@ -1,3 +1,4 @@
+use std::rc::Rc;
 #[allow(unused)]
 use std::{
     ffi::{CStr, CString},
@@ -58,6 +59,36 @@ pub type PenAxis = SDL_PenAxis;
 pub type DisplayMode = SDL_DisplayMode;
 pub type Rect = SDL_Rect;
 pub type SDLResult<T> = Result<T, String>;
+
+#[derive(Eq, PartialEq, Hash, Clone, Copy)]
+pub enum MouseButton {
+    Unknown,
+    Left = 1,
+    Middle = 2,
+    Right = 3,
+}
+
+impl std::fmt::Display for MouseButton {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::Left => write!(formatter, "Left"),
+            Self::Middle => write!(formatter, "Middle"),
+            Self::Right => write!(formatter, "Right"),
+            Self::Unknown => write!(formatter, "Unknown"),
+        }
+    }
+}
+
+impl From<u8> for MouseButton {
+    fn from(value: u8) -> Self {
+        match value {
+            1 => Self::Left,
+            2 => Self::Middle,
+            3 => Self::Right,
+            _ => Self::Unknown,
+        }
+    }
+}
 
 pub trait KeyName {
     fn name(&self) -> String;
@@ -894,12 +925,12 @@ impl Display {
 pub struct Context;
 
 impl Context {
-    pub fn new(flags: InitFlags) -> SDLResult<Self> {
+    pub fn new(flags: InitFlags) -> SDLResult<Rc<Self>> {
         unsafe {
             if !SDL_Init(flags) {
                 Err(get_error())
             } else {
-                Ok(Self)
+                Ok(Rc::new(Self))
             }
         }
     }

@@ -1,17 +1,18 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use ash::vk;
 use glam::{Mat3, Mat4, Vec2, Vec3, camera};
 use shaderc::ShaderKind;
 
 use crate::{
+    input::InputState,
     rendering::{
         Context, LinearRendergraph,
         vulkan::{
             Buffer, GraphicsPipeline, Image, ImageDescriptorSet, ImageView, ShaderModule, Swapchain,
         },
     },
-    sdl::{self, KeyName},
+    sdl::{self, KeyName, MouseButton},
 };
 
 #[repr(C)]
@@ -75,7 +76,8 @@ pub struct PlanetGame {
     graphics_pipeline: Arc<GraphicsPipeline>,
     post_process_pipeline: Arc<GraphicsPipeline>,
     window: sdl::Window,
-    sdl_context: sdl::Context,
+    sdl_context: Rc<sdl::Context>,
+    input_state: InputState,
     image: Arc<Image>,
     image_view: Arc<ImageView>,
     shader_data_buffer: Arc<Buffer<ShaderData>>,
@@ -201,6 +203,7 @@ impl PlanetGame {
         window.set_visible(true).unwrap();
 
         Self {
+            input_state: InputState::new(),
             sdl_context,
             window,
             graphics_context,
@@ -223,6 +226,8 @@ impl PlanetGame {
             let (window_width, window_height) = self.window.pixel_size().unwrap();
             let (window_width, window_height) = (window_width as f32, window_height as f32);
 
+            self.input_state.poll();
+
             for event in self.sdl_context.events() {
                 match event {
                     sdl::Event::Quit {
@@ -241,24 +246,53 @@ impl PlanetGame {
                         key,
                         modifiers: _,
                         raw: _,
-                        down: true,
+                        down,
                         repeat: false,
                     } => {
-                        println!("Key {} was pressed", key.name());
+                        self.input_state.update_key_state(key, down);
                     }
-                    sdl::Event::Keyboard {
+                    sdl::Event::MouseButton {
                         event_type: _,
                         timestamp: _,
                         window_id: _,
                         which: _,
-                        scancode: _,
-                        key,
-                        modifiers: _,
-                        raw: _,
-                        down: false,
-                        repeat: _,
+                        button,
+                        down,
+                        clicks: _,
+                        x: _,
+                        y: _,
                     } => {
-                        println!("Key {} was released", key.name());
+                        self.input_state
+                            .update_mouse_button_state(button.into(), down);
+                    }
+                    sdl::Event::MouseMotion {
+                        event_type: _,
+                        timestamp: _,
+                        window_id: _,
+                        which: _,
+                        state: _,
+                        x,
+                        y,
+                        xrel,
+                        yrel,
+                    } => {
+                        self.input_state
+                            .update_mouse_motion(Vec2::new(x, y), Vec2::new(xrel, yrel));
+                    }
+                    sdl::Event::MouseWheel {
+                        event_type: _,
+                        timestamp: _,
+                        window_id: _,
+                        which: _,
+                        x,
+                        y,
+                        direction: _,
+                        mouse_x: _,
+                        mouse_y: _,
+                        integer_x: _,
+                        integer_y: _,
+                    } => {
+                        self.input_state.update_mouse_scroll(Vec2::new(x, y));
                     }
                     _ => (),
                 }
