@@ -26,6 +26,7 @@ use sdl3_sys::{
     scancode::SDL_Scancode,
     sensor::SDL_SensorID,
     stdinc::SDL_free,
+    timer::SDL_GetTicks,
     touch::{SDL_FingerID, SDL_TouchID},
     video::{
         SDL_CreateWindow, SDL_DisplayID, SDL_DisplayMode, SDL_GetDisplayBounds, SDL_GetDisplays,
@@ -1006,6 +1007,10 @@ impl Context {
                 Ok(Display { id })
             }
         }
+    }
+
+    pub fn get_ticks(&self) -> u64 {
+        unsafe { SDL_GetTicks() }
     }
 
     pub fn events(&self) -> EventIterator {

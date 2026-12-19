@@ -25,6 +25,8 @@ pub struct PlanetGame {
     window: Rc<sdl::Window>,
 }
 
+const TICK_DELTA_TIME: f64 = 1.0 / 30.0;
+
 impl PlanetGame {
     pub fn new() -> Self {
         let sdl_context =
@@ -73,7 +75,17 @@ impl PlanetGame {
 
     pub fn run(&mut self) {
         let mut running = true;
+        let mut previous = self.sdl_context.get_ticks();
+        let mut delta_time = 0.0;
+        let mut elapsed_time = 0.0;
+
         while running {
+            elapsed_time += delta_time;
+
+            let current = self.sdl_context.get_ticks();
+            delta_time = (current - previous) as f64 / 1000.0;
+            previous = current;
+
             self.input_state.borrow_mut().poll();
 
             for event in self.sdl_context.events() {
@@ -164,7 +176,13 @@ impl PlanetGame {
                 }
             }
 
-            self.scene_state.update();
+            if elapsed_time >= TICK_DELTA_TIME {
+                elapsed_time -= TICK_DELTA_TIME;
+
+                self.scene_state.tick_update(delta_time, TICK_DELTA_TIME);
+            }
+
+            self.scene_state.update(delta_time, TICK_DELTA_TIME);
         }
     }
 }

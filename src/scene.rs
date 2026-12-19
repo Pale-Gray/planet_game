@@ -12,6 +12,16 @@ use crate::{
     sdl,
 };
 
+pub struct FrameState {
+    graphics_context: Rc<rendering::Context>,
+    swapchain: Rc<Swapchain>,
+    sdl_context: Rc<sdl::Context>,
+    window: Rc<sdl::Window>,
+    input_state: Rc<RefCell<InputState>>,
+    delta_time: f64,
+    tick_delta_time: f64,
+}
+
 pub trait Scene {
     fn new(
         graphics_context: Rc<rendering::Context>,
@@ -23,21 +33,9 @@ pub trait Scene {
     where
         Self: Sized;
 
-    fn tick_update(
-        &mut self,
-        graphics_context: Rc<rendering::Context>,
-        sdl_context: Rc<sdl::Context>,
-        input_state: Rc<RefCell<InputState>>,
-        window: Rc<sdl::Window>,
-    );
+    fn tick_update(&mut self, frame_state: FrameState);
 
-    fn update(
-        &mut self,
-        graphics_context: Rc<rendering::Context>,
-        sdl_context: Rc<sdl::Context>,
-        input_state: Rc<RefCell<InputState>>,
-        window: Rc<sdl::Window>,
-    );
+    fn update(&mut self, frame_state: FrameState);
 }
 
 pub struct SceneState {
@@ -77,25 +75,35 @@ impl SceneState {
         )));
     }
 
-    pub fn tick_update(&mut self) {
+    pub fn tick_update(&mut self, delta_time: f64, tick_delta_time: f64) {
         if let Some(scene) = self.current_scene.as_mut() {
-            scene.tick_update(
-                self.graphics_context.clone(),
-                self.sdl_context.clone(),
-                self.input_state.clone(),
-                self.window.clone(),
-            );
+            let frame_state = FrameState {
+                graphics_context: self.graphics_context.clone(),
+                sdl_context: self.sdl_context.clone(),
+                swapchain: self.swapchain.clone(),
+                input_state: self.input_state.clone(),
+                window: self.window.clone(),
+                delta_time,
+                tick_delta_time,
+            };
+
+            scene.tick_update(frame_state);
         }
     }
 
-    pub fn update(&mut self) {
+    pub fn update(&mut self, delta_time: f64, tick_delta_time: f64) {
         if let Some(scene) = self.current_scene.as_mut() {
-            scene.update(
-                self.graphics_context.clone(),
-                self.sdl_context.clone(),
-                self.input_state.clone(),
-                self.window.clone(),
-            );
+            let frame_state = FrameState {
+                graphics_context: self.graphics_context.clone(),
+                sdl_context: self.sdl_context.clone(),
+                swapchain: self.swapchain.clone(),
+                input_state: self.input_state.clone(),
+                window: self.window.clone(),
+                delta_time,
+                tick_delta_time,
+            };
+
+            scene.update(frame_state);
         }
     }
 }
@@ -211,35 +219,25 @@ impl Scene for MainScene {
         }
     }
 
-    fn tick_update(
-        &mut self,
-        _: Rc<rendering::Context>,
-        _: Rc<sdl::Context>,
-        _: Rc<RefCell<InputState>>,
-        _: Rc<sdl::Window>,
-    ) {
-    }
+    fn tick_update(&mut self, _: FrameState) {}
 
-    fn update(
-        &mut self,
-        _: Rc<rendering::Context>,
-        _: Rc<sdl::Context>,
-        input_state: Rc<RefCell<InputState>>,
-        window: Rc<sdl::Window>,
-    ) {
-        let (window_width, window_height) = window.pixel_size().unwrap();
+    fn update(&mut self, frame_state: FrameState) {
+        println!("deltatime: {:.}", frame_state.delta_time);
+
+        let (window_width, window_height) = frame_state.window.pixel_size().unwrap();
         let (window_width, window_height) = (window_width as f32, window_height as f32);
 
-        let input_state = input_state.borrow();
+        let input_state = frame_state.input_state.borrow();
 
-        if window.relative_mouse_mode_enabled() {
+        if frame_state.window.relative_mouse_mode_enabled() {
             self.camera.rotation.z += -input_state.mouse_delta().x;
             self.camera.rotation.x += input_state.mouse_delta().y;
         }
 
         if input_state.key_pressed(sdl::Keycode::ESCAPE) {
-            window
-                .set_relative_mouse_mode(!window.relative_mouse_mode_enabled())
+            frame_state
+                .window
+                .set_relative_mouse_mode(!frame_state.window.relative_mouse_mode_enabled())
                 .unwrap();
         }
 
