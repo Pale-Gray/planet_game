@@ -16,7 +16,10 @@ use sdl3_sys::{
     joystick::SDL_JoystickID,
     keyboard::{SDL_GetKeyName, SDL_KeyboardID},
     keycode::{SDL_Keycode, SDL_Keymod},
-    mouse::{SDL_MouseButtonFlags, SDL_MouseID, SDL_MouseWheelDirection},
+    mouse::{
+        SDL_GetWindowRelativeMouseMode, SDL_MouseButtonFlags, SDL_MouseID, SDL_MouseWheelDirection,
+        SDL_SetWindowRelativeMouseMode,
+    },
     pen::{SDL_PenAxis, SDL_PenDeviceType, SDL_PenID, SDL_PenInputFlags},
     power::SDL_PowerState,
     rect::SDL_Rect,
@@ -861,6 +864,20 @@ impl Window {
                 }
             }
         }
+    }
+
+    pub fn set_relative_mouse_mode(&self, enabled: bool) -> SDLResult<()> {
+        unsafe {
+            if !SDL_SetWindowRelativeMouseMode(self.handle, enabled) {
+                Err(get_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    pub fn relative_mouse_mode_enabled(&self) -> bool {
+        unsafe { SDL_GetWindowRelativeMouseMode(self.handle) }
     }
 
     pub fn create_surface(&self, instance: vk::Instance) -> SDLResult<vk::SurfaceKHR> {

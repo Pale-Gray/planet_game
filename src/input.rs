@@ -1,8 +1,9 @@
 use std::{collections::HashMap, rc::Rc};
 
 use glam::Vec2;
+use sdl3_sys::mouse::{SDL_GetWindowRelativeMouseMode, SDL_SetWindowRelativeMouseMode};
 
-use crate::sdl::{self, Context, Event::Keyboard};
+use crate::sdl;
 
 #[derive(Clone)]
 struct MouseButtonState {
@@ -20,28 +21,24 @@ impl Default for MouseButtonState {
 }
 
 impl MouseButtonState {
-    pub fn new(down: bool) -> Self {
+    fn new(down: bool) -> Self {
         Self {
             previous: false,
             current: down,
         }
     }
 
-    pub fn push(&mut self, down: bool) {
+    fn push(&mut self, down: bool) {
         self.previous = self.current;
         self.current = down;
     }
 
-    pub fn down(&self) -> bool {
+    fn down(&self) -> bool {
         self.current
     }
 
-    pub fn pressed(&self) -> bool {
+    fn pressed(&self) -> bool {
         self.current && !self.previous
-    }
-
-    pub fn released(&self) -> bool {
-        !self.current && !self.previous
     }
 }
 
@@ -61,28 +58,24 @@ impl Default for KeyState {
 }
 
 impl KeyState {
-    pub fn new(down: bool) -> Self {
+    fn new(down: bool) -> Self {
         Self {
             previous: false,
             current: down,
         }
     }
 
-    pub fn push(&mut self, down: bool) {
+    fn push(&mut self, down: bool) {
         self.previous = self.current;
         self.current = down;
     }
 
-    pub fn down(&self) -> bool {
+    fn down(&self) -> bool {
         self.current
     }
 
-    pub fn pressed(&self) -> bool {
+    fn pressed(&self) -> bool {
         self.current && !self.previous
-    }
-
-    pub fn released(&self) -> bool {
-        !self.current && !self.previous
     }
 }
 
@@ -93,7 +86,7 @@ struct MouseMotionState {
 }
 
 impl MouseMotionState {
-    pub fn new() -> Self {
+    fn new() -> Self {
         Self {
             position: Vec2::ZERO,
             delta: Vec2::ZERO,
@@ -102,18 +95,92 @@ impl MouseMotionState {
     }
 }
 
+struct Action {
+    keys: Vec<sdl::Keycode>,
+    buttons: Vec<sdl::MouseButton>,
+}
+
+impl Action {
+    fn new(keys: Option<Vec<sdl::Keycode>>, buttons: Option<Vec<sdl::MouseButton>>) -> Self {
+        Self {
+            keys: keys.unwrap_or_default(),
+            buttons: buttons.unwrap_or_default(),
+        }
+    }
+
+    fn down(&self, input_state: &InputState) -> bool {
+        self.keys
+            .iter()
+            .find(|&&key| input_state.key_down(key))
+            .is_some()
+            | self
+                .buttons
+                .iter()
+                .find(|&&button| input_state.mouse_button_down(button))
+                .is_some()
+    }
+
+    fn pressed(&self, input_state: &InputState) -> bool {
+        self.keys
+            .iter()
+            .find(|&&key| input_state.key_pressed(key))
+            .is_some()
+            | self
+                .buttons
+                .iter()
+                .find(|&&button| input_state.mouse_button_pressed(button))
+                .is_some()
+    }
+}
+
 pub struct InputState {
+    actions: HashMap<String, Action>,
     key_states: HashMap<sdl::Keycode, KeyState>,
     mouse_button_states: HashMap<sdl::MouseButton, MouseButtonState>,
     mouse_motion_state: MouseMotionState,
+    sdl_context: Rc<sdl::Context>,
+    window: Rc<sdl::Window>,
 }
 
 impl InputState {
-    pub fn new() -> Self {
+    pub fn new(sdl_context: Rc<sdl::Context>, window: Rc<sdl::Window>) -> Self {
         Self {
+            actions: HashMap::new(),
             key_states: HashMap::new(),
             mouse_button_states: HashMap::new(),
             mouse_motion_state: MouseMotionState::new(),
+            sdl_context,
+            window,
+        }
+    }
+
+    pub fn add_action(
+        &mut self,
+        name: &str,
+        keys: Option<Vec<sdl::Keycode>>,
+        buttons: Option<Vec<sdl::MouseButton>>,
+    ) {
+        self.actions
+            .insert(String::from(name), Action::new(keys, buttons));
+    }
+
+    pub fn action_down(&self, action: &str) -> bool {
+        if let Some(action) = self.actions.get(action) {
+            action.down(self)
+        } else {
+            println!("action \"{}\" is not defined", action);
+
+            false
+        }
+    }
+
+    pub fn action_pressed(&self, action: &str) -> bool {
+        if let Some(action) = self.actions.get(action) {
+            action.pressed(self)
+        } else {
+            println!("action \"{}\" is not defined", action);
+
+            false
         }
     }
 
@@ -163,11 +230,11 @@ impl InputState {
 
     pub fn poll(&mut self) {
         for key_state in self.key_states.values_mut() {
-            key_state.push(false);
+            key_state.push(key_state.current);
         }
 
         for mouse_button_state in self.mouse_button_states.values_mut() {
-            mouse_button_state.push(false);
+            mouse_button_state.push(mouse_button_state.current);
         }
 
         self.mouse_motion_state.delta = Vec2::ZERO;

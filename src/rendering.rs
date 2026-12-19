@@ -1,4 +1,4 @@
-use std::{ffi::c_char, sync::Arc};
+use std::{ffi::c_char, rc::Rc};
 
 use ash::{khr, vk};
 use sdl3_sys::vulkan::SDL_Vulkan_GetInstanceExtensions;
@@ -16,14 +16,14 @@ const DESCRIPTOR_POOL_COUNT: u32 = 4096;
 
 pub struct Context {
     window: sdl::Window,
-    graphics_queue: Arc<Queue>,
+    graphics_queue: Rc<Queue>,
     descriptor_pool: vk::DescriptorPool,
     command_pool: vk::CommandPool,
     compiler: shaderc::Compiler,
     allocator: vk_mem::Allocator,
     physical_device: vk::PhysicalDevice,
-    device: Arc<Device>,
-    instance: Arc<Instance>,
+    device: Rc<Device>,
+    instance: Rc<Instance>,
     entry: ash::Entry,
 }
 
@@ -46,7 +46,7 @@ impl Drop for Context {
 }
 
 impl Context {
-    pub fn from_window(window: &sdl::Window) -> Result<Arc<Self>, vk::Result> {
+    pub fn from_window(window: &sdl::Window) -> Result<Rc<Self>, vk::Result> {
         unsafe {
             let entry = ash::Entry::load().unwrap();
 
@@ -179,7 +179,7 @@ impl Context {
                 .handle()
                 .create_descriptor_pool(&descriptor_pool_create_info, None)?;
 
-            Ok(Arc::new(Self {
+            Ok(Rc::new(Self {
                 window: window.clone(),
                 entry,
                 instance,
@@ -214,7 +214,7 @@ impl Context {
         self.device.handle()
     }
 
-    pub fn graphics_queue(&self) -> &Arc<Queue> {
+    pub fn graphics_queue(&self) -> &Rc<Queue> {
         &self.graphics_queue
     }
 
@@ -237,12 +237,12 @@ impl Context {
 
 #[derive(Clone)]
 pub struct LinearRendergraph {
-    context: Arc<Context>,
-    swapchain: Arc<Swapchain>,
-    fence: Arc<Fence>,
-    image_acquired_semaphore: Arc<Semaphore>,
-    render_complete_semaphores: Vec<Arc<Semaphore>>,
-    command_buffer: Arc<CommandBuffer>,
+    context: Rc<Context>,
+    swapchain: Rc<Swapchain>,
+    fence: Rc<Fence>,
+    image_acquired_semaphore: Rc<Semaphore>,
+    render_complete_semaphores: Vec<Rc<Semaphore>>,
+    command_buffer: Rc<CommandBuffer>,
     acquired_image_index: usize,
 }
 
@@ -255,7 +255,7 @@ impl Drop for LinearRendergraph {
 }
 
 impl LinearRendergraph {
-    pub fn new(context: Arc<Context>, swapchain: Arc<Swapchain>) -> Self {
+    pub fn new(context: Rc<Context>, swapchain: Rc<Swapchain>) -> Self {
         let fence = Fence::new(context.clone(), true).unwrap();
         let image_acquired_semaphore = Semaphore::new(context.clone()).unwrap();
         let render_complete_semaphores = (0..swapchain.image_count())
@@ -406,7 +406,7 @@ impl LinearRendergraph {
     /// begins a pass that uses attachments
     pub fn with_pass(
         &mut self,
-        attachments: Option<Vec<(&Arc<Image>, &Arc<ImageView>)>>,
+        attachments: Option<Vec<(&Rc<Image>, &Rc<ImageView>)>>,
         pass: impl FnOnce(&mut RendergraphPass),
     ) -> &mut Self {
         let mut color_attachments = Vec::new();
@@ -520,18 +520,18 @@ impl LinearRendergraph {
 // =-------------------------=
 
 pub struct RendergraphPass {
-    context: Arc<Context>,
-    swapchain: Arc<Swapchain>,
-    command_buffer: Arc<CommandBuffer>,
+    context: Rc<Context>,
+    swapchain: Rc<Swapchain>,
+    command_buffer: Rc<CommandBuffer>,
     current_viewport: vk::Viewport,
-    current_graphics_pipeline: Option<Arc<GraphicsPipeline>>,
+    current_graphics_pipeline: Option<Rc<GraphicsPipeline>>,
 }
 
 impl RendergraphPass {
     pub fn new(
-        context: Arc<Context>,
-        swapchain: Arc<Swapchain>,
-        command_buffer: Arc<CommandBuffer>,
+        context: Rc<Context>,
+        swapchain: Rc<Swapchain>,
+        command_buffer: Rc<CommandBuffer>,
     ) -> Self {
         Self {
             context,
@@ -671,8 +671,8 @@ impl RendergraphPass {
 
     pub fn transfer_image_layout(
         &mut self,
-        image: &Arc<Image>,
-        image_view: &Arc<ImageView>,
+        image: &Rc<Image>,
+        image_view: &Rc<ImageView>,
         new_layout: vk::ImageLayout,
     ) -> &mut Self {
         unsafe {
@@ -732,7 +732,7 @@ impl RendergraphPass {
 
     pub fn bind_graphics_pipeline(
         &mut self,
-        graphics_pipeline: &Arc<GraphicsPipeline>,
+        graphics_pipeline: &Rc<GraphicsPipeline>,
     ) -> &mut Self {
         unsafe {
             self.context.device().cmd_bind_pipeline(
@@ -749,7 +749,7 @@ impl RendergraphPass {
 
     pub fn bind_image_descriptor_set(
         &mut self,
-        descriptor_set: &Arc<ImageDescriptorSet>,
+        descriptor_set: &Rc<ImageDescriptorSet>,
     ) -> &mut Self {
         unsafe {
             self.context.device().cmd_bind_descriptor_sets(
@@ -820,8 +820,8 @@ impl RendergraphPass {
 }
 
 fn general_image_memory_barrier<'a>(
-    image: &Arc<Image>,
-    image_view: &Arc<ImageView>,
+    image: &Rc<Image>,
+    image_view: &Rc<ImageView>,
     old_layout: vk::ImageLayout,
     new_layout: vk::ImageLayout,
 ) -> vk::ImageMemoryBarrier2<'a> {

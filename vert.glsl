@@ -4,39 +4,54 @@
 #extension GL_EXT_scalar_block_layout : require
 
 struct Rect {
-    vec2 position;
+    vec3 position;
+    vec3 tangent;
+    vec3 bitangent;
     vec2 size;
 };
 
-layout (buffer_reference, scalar, buffer_reference_align = 8) readonly buffer RectangleBuffer {
+layout (buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Rects {
     Rect rects[];
 };
 
-layout (buffer_reference, scalar, buffer_reference_align = 8) readonly buffer ShaderDataBuffer {
-    RectangleBuffer rect_buffer;
-    vec3 position;
-    mat3 rotation;
-    mat4 projection;
+layout (buffer_reference, scalar, buffer_reference_align = 8) readonly buffer ShaderData {
+    Rects rects;
+    mat4 camera_position;
+    mat4 camera_rotation;
+    mat4 camera_projection;
 };
 
-layout (push_constant, scalar) uniform UniformData {
-    ShaderDataBuffer shader_data_buffer;
-} uniform_data;
-
-vec2 size_muls[6] = {
-    vec2(0, 0),
-    vec2(1, 0),
-    vec2(1, 1),
-    vec2(1, 1),
-    vec2(0, 1),
-    vec2(0, 0)
+layout (push_constant, scalar) uniform push_constants {
+    ShaderData data;
 };
+
+vec2 size_multipliers[] = vec2[] (
+    vec2(0.0, 1.0),
+    vec2(1.0, 1.0),
+    vec2(1.0, 0.0),
+    vec2(1.0, 0.0),
+    vec2(0.0, 0.0),
+    vec2(0.0, 1.0)
+);
+
+vec3 emit_vertex_from_rect(Rect rect) {
+    int vertex_index = int(gl_VertexIndex % 6);
+    vec2 size_multiplier = size_multipliers[vertex_index];
+    
+    return vec3(rect.position + (rect.tangent * (rect.size.y * size_multiplier.y)) + (rect.bitangent * (rect.size.x * size_multiplier.x)));
+}
+
+mat3 world_to_lh = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
 
 void main() {
-    vec2 position = uniform_data.shader_data_buffer.rect_buffer.rects[0].position + (uniform_data.shader_data_buffer.rect_buffer.rects[0].size * size_muls[gl_VertexIndex]);
+    int rect_index = int(gl_VertexIndex / 6);
+    Rect rect = data.rects.rects[rect_index];
     
-    mat3 rot = uniform_data.shader_data_buffer.rotation;
-    mat4 proj = uniform_data.shader_data_buffer.projection;
+    vec3 vertex = emit_vertex_from_rect(rect);
+    // transform vertex in worldspace coordinats (+Z up, +Y forward, +X right)
+    vertex = (data.camera_rotation * data.camera_position * vec4(vertex, 1.0)).xyz;
+    // transform vertex from worldspace to a left-handed coordinate system (+Z up, +Y foward, +X right) to (Y up, -Z foward, +X right)
+    vertex = world_to_lh * vertex;
     
-    gl_Position = proj * vec4(rot * vec3(position.xy, -5.0), 1.0);
+    gl_Position = data.camera_projection * vec4(vertex, 1.0);
 }
