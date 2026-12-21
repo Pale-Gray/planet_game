@@ -1,7 +1,11 @@
-use std::{ffi::c_char, rc::Rc};
+use std::{
+    cell::RefCell, collections::HashMap, ffi::c_char, fs::File, io::Read, path::PathBuf, rc::Rc,
+};
 
 use ash::{khr, vk};
+use glam::IVec2;
 use sdl3_sys::vulkan::SDL_Vulkan_GetInstanceExtensions;
+use toml::{Table, Value};
 
 pub mod vulkan;
 use crate::{
@@ -238,7 +242,7 @@ impl Context {
 #[derive(Clone)]
 pub struct LinearRendergraph {
     context: Rc<Context>,
-    swapchain: Rc<Swapchain>,
+    swapchain: Rc<RefCell<Swapchain>>,
     fence: Rc<Fence>,
     image_acquired_semaphore: Rc<Semaphore>,
     render_complete_semaphores: Vec<Rc<Semaphore>>,
@@ -255,10 +259,10 @@ impl Drop for LinearRendergraph {
 }
 
 impl LinearRendergraph {
-    pub fn new(context: Rc<Context>, swapchain: Rc<Swapchain>) -> Self {
+    pub fn new(context: Rc<Context>, swapchain: Rc<RefCell<Swapchain>>) -> Self {
         let fence = Fence::new(context.clone(), true).unwrap();
         let image_acquired_semaphore = Semaphore::new(context.clone()).unwrap();
-        let render_complete_semaphores = (0..swapchain.image_count())
+        let render_complete_semaphores = (0..swapchain.borrow().image_count())
             .map(|_| Semaphore::new(context.clone()).unwrap())
             .collect();
         let command_buffer = CommandBuffer::new(context.clone()).unwrap();
@@ -274,24 +278,35 @@ impl LinearRendergraph {
         }
     }
 
+    pub fn try_acquire_next_swapchain_image(&mut self) -> Result<(), vk::Result> {
+        unsafe {
+            let swapchain_device =
+                khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
+
+            let (acquired_image_index, suboptimal) = swapchain_device
+                .acquire_next_image(
+                    self.swapchain.borrow().handle(),
+                    u64::MAX,
+                    self.image_acquired_semaphore.handle(),
+                    vk::Fence::null(),
+                )
+                .unwrap();
+
+            self.acquired_image_index = acquired_image_index as usize;
+
+            if suboptimal {
+                Err(vk::Result::SUBOPTIMAL_KHR)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
     pub fn start(&mut self) -> &mut Self {
         self.fence.wait().unwrap();
         self.fence.reset().unwrap();
 
         unsafe {
-            let swapchain_device =
-                khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
-
-            self.acquired_image_index = swapchain_device
-                .acquire_next_image(
-                    self.swapchain.handle(),
-                    u64::MAX,
-                    self.image_acquired_semaphore.handle(),
-                    vk::Fence::null(),
-                )
-                .unwrap()
-                .0 as usize;
-
             let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
 
@@ -301,8 +316,7 @@ impl LinearRendergraph {
                 .unwrap();
 
             let image_memory_barriers = [general_image_memory_barrier(
-                self.swapchain.depth_image(),
-                self.swapchain.depth_image_view(),
+                self.swapchain.borrow().depth_image(),
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::GENERAL,
             )];
@@ -321,9 +335,9 @@ impl LinearRendergraph {
     pub fn end(&mut self) -> &mut Self {
         unsafe {
             let image_memory_barriers = [general_image_memory_barrier(
-                self.swapchain.image(self.acquired_image_index).unwrap(),
                 self.swapchain
-                    .image_view(self.acquired_image_index)
+                    .borrow()
+                    .image(self.acquired_image_index)
                     .unwrap(),
                 vk::ImageLayout::GENERAL,
                 vk::ImageLayout::PRESENT_SRC_KHR,
@@ -384,7 +398,7 @@ impl LinearRendergraph {
                 .unwrap()
                 .handle()];
 
-            let swapchains = [self.swapchain.handle()];
+            let swapchains = [self.swapchain.borrow().handle()];
 
             let image_indices = [self.acquired_image_index as u32];
 
@@ -424,7 +438,6 @@ impl LinearRendergraph {
 
                 image_memory_barriers.push(general_image_memory_barrier(
                     image,
-                    view,
                     vk::ImageLayout::UNDEFINED,
                     vk::ImageLayout::GENERAL,
                 ));
@@ -434,6 +447,7 @@ impl LinearRendergraph {
                 vk::RenderingAttachmentInfo::default()
                     .image_view(
                         self.swapchain
+                            .borrow()
                             .image_view(self.acquired_image_index)
                             .unwrap()
                             .handle(),
@@ -444,9 +458,9 @@ impl LinearRendergraph {
             );
 
             image_memory_barriers.push(general_image_memory_barrier(
-                self.swapchain.image(self.acquired_image_index).unwrap(),
                 self.swapchain
-                    .image_view(self.acquired_image_index)
+                    .borrow()
+                    .image(self.acquired_image_index)
                     .unwrap(),
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::GENERAL,
@@ -463,7 +477,7 @@ impl LinearRendergraph {
         }
 
         let depth_attachment = vk::RenderingAttachmentInfo::default()
-            .image_view(self.swapchain.depth_image_view().handle())
+            .image_view(self.swapchain.borrow().depth_image_view().handle())
             .image_layout(vk::ImageLayout::GENERAL)
             .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE);
@@ -521,7 +535,7 @@ impl LinearRendergraph {
 
 pub struct RendergraphPass {
     context: Rc<Context>,
-    swapchain: Rc<Swapchain>,
+    swapchain: Rc<RefCell<Swapchain>>,
     command_buffer: Rc<CommandBuffer>,
     current_viewport: vk::Viewport,
     current_graphics_pipeline: Option<Rc<GraphicsPipeline>>,
@@ -530,7 +544,7 @@ pub struct RendergraphPass {
 impl RendergraphPass {
     pub fn new(
         context: Rc<Context>,
-        swapchain: Rc<Swapchain>,
+        swapchain: Rc<RefCell<Swapchain>>,
         command_buffer: Rc<CommandBuffer>,
     ) -> Self {
         Self {
@@ -672,7 +686,6 @@ impl RendergraphPass {
     pub fn transfer_image_layout(
         &mut self,
         image: &Rc<Image>,
-        image_view: &Rc<ImageView>,
         new_layout: vk::ImageLayout,
     ) -> &mut Self {
         unsafe {
@@ -690,7 +703,6 @@ impl RendergraphPass {
 
             let image_memory_barriers = [general_image_memory_barrier(
                 image,
-                image_view,
                 vk::ImageLayout::UNDEFINED,
                 new_layout,
             )];
@@ -819,9 +831,67 @@ impl RendergraphPass {
     }
 }
 
+pub struct AtlasRect {
+    pub position: IVec2,
+    pub size: IVec2,
+}
+
+pub struct TaggedTextureAtlas {
+    image: Rc<Image>,
+    rects: HashMap<String, AtlasRect>,
+}
+
+impl TaggedTextureAtlas {
+    pub fn from_file(context: Rc<Context>, file: PathBuf) -> Result<Self, ()> {
+        let mut toml_file = File::open(file).unwrap();
+        let mut toml_file_string = String::new();
+        toml_file.read_to_string(&mut toml_file_string).unwrap();
+
+        let contents = toml_file_string.parse::<Table>().unwrap();
+
+        if let Some(Value::Table(info)) = contents.get("info") {
+            let image = Image::from_file(
+                context.clone(),
+                vk::Format::R8G8B8A8_SRGB,
+                info.get("filename").unwrap().as_str().unwrap().into(),
+            )
+            .unwrap();
+
+            let mut rects = HashMap::new();
+
+            if let Some(Value::Table(tags)) = contents.get("tags") {
+                for (key, rect) in tags
+                    .iter()
+                    .filter(|(_, value)| value.is_table())
+                    .map(|(key, value)| (key, value.as_table().unwrap()))
+                {
+                    rects.insert(
+                        key.to_string(),
+                        AtlasRect {
+                            position: IVec2::new(
+                                rect.get("x").unwrap().as_integer().unwrap() as i32,
+                                rect.get("y").unwrap().as_integer().unwrap() as i32,
+                            ),
+                            size: IVec2::new(
+                                rect.get("width").unwrap().as_integer().unwrap() as i32,
+                                rect.get("height").unwrap().as_integer().unwrap() as i32,
+                            ),
+                        },
+                    );
+                }
+            }
+
+            println!("created tagged atlas from file with {} tags", rects.len());
+
+            Ok(Self { image, rects })
+        } else {
+            Err(())
+        }
+    }
+}
+
 fn general_image_memory_barrier<'a>(
     image: &Rc<Image>,
-    image_view: &Rc<ImageView>,
     old_layout: vk::ImageLayout,
     new_layout: vk::ImageLayout,
 ) -> vk::ImageMemoryBarrier2<'a> {
@@ -833,7 +903,23 @@ fn general_image_memory_barrier<'a>(
         .old_layout(old_layout)
         .new_layout(new_layout)
         .image(image.handle())
-        .subresource_range(image_view.subresource_range())
+        .subresource_range(
+            vk::ImageSubresourceRange::default()
+                .layer_count(image.layer_count())
+                .level_count(image.mip_levels())
+                .aspect_mask(aspect_mask_from_format(image.format())),
+        )
+}
+
+fn aspect_mask_from_format(format: vk::Format) -> vk::ImageAspectFlags {
+    match format {
+        vk::Format::D32_SFLOAT_S8_UINT | vk::Format::D16_UNORM_S8_UINT => {
+            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
+        }
+        vk::Format::D32_SFLOAT | vk::Format::D16_UNORM => vk::ImageAspectFlags::DEPTH,
+        vk::Format::S8_UINT => vk::ImageAspectFlags::STENCIL,
+        _ => vk::ImageAspectFlags::COLOR,
+    }
 }
 
 fn general_memory_barrier<'a>() -> vk::MemoryBarrier2<'a> {

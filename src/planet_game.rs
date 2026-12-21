@@ -17,7 +17,7 @@ use crate::{
 };
 
 pub struct PlanetGame {
-    swapchain: Rc<Swapchain>,
+    swapchain: Rc<RefCell<Swapchain>>,
     scene_state: SceneState,
     input_state: Rc<RefCell<InputState>>,
     graphics_context: Rc<Context>,
@@ -27,6 +27,10 @@ pub struct PlanetGame {
 
 const TICK_DELTA_TIME: f64 = 1.0 / 30.0;
 
+// TODO: You need to ensure that the swapchain only has one owner
+//       so you must keep the ownership of the swapchain here, and
+//       only clone it per frame into the scene and for the rendergraph
+//       or things GO TO SHIT!!
 impl PlanetGame {
     pub fn new() -> Self {
         let sdl_context =
@@ -90,6 +94,23 @@ impl PlanetGame {
 
             for event in self.sdl_context.events() {
                 match event {
+                    sdl::Event::Window {
+                        event_type: sdl::EventType::WINDOW_RESIZED,
+                        timestamp: _,
+                        window_id: _,
+                        data_1,
+                        data_2,
+                    } => {
+                        println!("resize");
+
+                        if data_1 > 0 && data_2 > 0 {
+                            self.scene_state.recreate_rendergraph();
+
+                            self.swapchain
+                                .borrow_mut()
+                                .resize(data_1 as u32, data_2 as u32);
+                        }
+                    }
                     sdl::Event::Quit {
                         event_type: _,
                         timestamp: _,
@@ -182,7 +203,16 @@ impl PlanetGame {
                 self.scene_state.tick_update(delta_time, TICK_DELTA_TIME);
             }
 
-            self.scene_state.update(delta_time, TICK_DELTA_TIME);
+            if !self.scene_state.should_render_frame() {
+                let (width, height) = self.window.pixel_size().unwrap();
+                self.swapchain
+                    .borrow_mut()
+                    .resize(width as u32, height as u32);
+
+                self.scene_state.update(delta_time, TICK_DELTA_TIME);
+            } else {
+                self.scene_state.update(delta_time, TICK_DELTA_TIME);
+            }
         }
     }
 }

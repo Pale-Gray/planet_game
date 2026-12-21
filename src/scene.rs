@@ -6,26 +6,27 @@ use glam::{Mat4, Vec2, Vec3};
 use crate::{
     input::InputState,
     rendering::{
-        self, LinearRendergraph,
-        vulkan::{Buffer, GraphicsPipeline, ShaderModule, Swapchain},
+        self, LinearRendergraph, TaggedTextureAtlas,
+        vulkan::{Buffer, GraphicsPipeline, Image, ShaderModule, Swapchain},
     },
     sdl,
 };
 
 pub struct FrameState {
-    graphics_context: Rc<rendering::Context>,
-    swapchain: Rc<Swapchain>,
-    sdl_context: Rc<sdl::Context>,
-    window: Rc<sdl::Window>,
-    input_state: Rc<RefCell<InputState>>,
-    delta_time: f64,
-    tick_delta_time: f64,
+    pub graphics_context: Rc<rendering::Context>,
+    pub swapchain: Rc<RefCell<Swapchain>>,
+    pub sdl_context: Rc<sdl::Context>,
+    pub window: Rc<sdl::Window>,
+    pub input_state: Rc<RefCell<InputState>>,
+    pub rendergraph: Rc<RefCell<LinearRendergraph>>,
+    pub delta_time: f64,
+    pub tick_delta_time: f64,
 }
 
 pub trait Scene {
     fn new(
         graphics_context: Rc<rendering::Context>,
-        swapchain: Rc<Swapchain>,
+        swapchain: Rc<RefCell<Swapchain>>,
         sdl_context: Rc<sdl::Context>,
         input_state: Rc<RefCell<InputState>>,
         window: Rc<sdl::Window>,
@@ -41,9 +42,10 @@ pub trait Scene {
 pub struct SceneState {
     graphics_context: Rc<rendering::Context>,
     sdl_context: Rc<sdl::Context>,
-    swapchain: Rc<Swapchain>,
+    swapchain: Rc<RefCell<Swapchain>>,
     input_state: Rc<RefCell<InputState>>,
     window: Rc<sdl::Window>,
+    rendergraph: Rc<RefCell<LinearRendergraph>>,
     current_scene: Option<Box<dyn Scene>>,
 }
 
@@ -51,11 +53,15 @@ impl SceneState {
     pub fn new(
         graphics_context: Rc<rendering::Context>,
         sdl_context: Rc<sdl::Context>,
-        swapchain: Rc<Swapchain>,
+        swapchain: Rc<RefCell<Swapchain>>,
         input_state: Rc<RefCell<InputState>>,
         window: Rc<sdl::Window>,
     ) -> Self {
         Self {
+            rendergraph: Rc::new(RefCell::new(LinearRendergraph::new(
+                graphics_context.clone(),
+                swapchain.clone(),
+            ))),
             graphics_context,
             sdl_context,
             swapchain,
@@ -83,12 +89,38 @@ impl SceneState {
                 swapchain: self.swapchain.clone(),
                 input_state: self.input_state.clone(),
                 window: self.window.clone(),
+                rendergraph: self.rendergraph.clone(),
                 delta_time,
                 tick_delta_time,
             };
 
             scene.tick_update(frame_state);
         }
+    }
+
+    pub fn recreate_rendergraph(&mut self) {
+        self.rendergraph = Rc::new(RefCell::new(LinearRendergraph::new(
+            self.graphics_context.clone(),
+            self.swapchain.clone(),
+        )));
+    }
+
+    pub fn should_render_frame(&mut self) -> bool {
+        if self
+            .rendergraph
+            .borrow_mut()
+            .try_acquire_next_swapchain_image()
+            .is_err()
+        {
+            self.rendergraph = Rc::new(RefCell::new(LinearRendergraph::new(
+                self.graphics_context.clone(),
+                self.swapchain.clone(),
+            )));
+
+            return false;
+        }
+
+        true
     }
 
     pub fn update(&mut self, delta_time: f64, tick_delta_time: f64) {
@@ -99,6 +131,7 @@ impl SceneState {
                 swapchain: self.swapchain.clone(),
                 input_state: self.input_state.clone(),
                 window: self.window.clone(),
+                rendergraph: self.rendergraph.clone(),
                 delta_time,
                 tick_delta_time,
             };
@@ -142,17 +175,17 @@ struct ShaderData {
 }
 
 pub struct MainScene {
-    rendergraph: LinearRendergraph,
     camera: Camera,
     rect_buffer: Rc<Buffer<Rect>>,
     shader_data_buffer: Rc<Buffer<ShaderData>>,
     graphics_pipeline: Rc<GraphicsPipeline>,
+    test_image: Rc<Image>,
 }
 
 impl Scene for MainScene {
     fn new(
         graphics_context: Rc<rendering::Context>,
-        swapchain: Rc<Swapchain>,
+        swapchain: Rc<RefCell<Swapchain>>,
         _: Rc<sdl::Context>,
         _: Rc<RefCell<InputState>>,
         window: Rc<sdl::Window>,
@@ -173,6 +206,13 @@ impl Scene for MainScene {
         )
         .unwrap();
         let shader_data_buffer = Buffer::sized(graphics_context.clone(), 1).unwrap();
+
+        let test_image = Image::from_file(
+            graphics_context.clone(),
+            vk::Format::R8G8B8A8_SRGB,
+            "sprite.png".into(),
+        )
+        .unwrap();
 
         let graphics_pipeline = GraphicsPipeline::builder(graphics_context.clone())
             .with_push_constant_ranges(vec![
@@ -201,13 +241,15 @@ impl Scene for MainScene {
                 )
                 .unwrap(),
             ])
-            .with_depth_attachment_format(swapchain.depth_format())
-            .with_color_attachment_formats(vec![swapchain.image_format()])
+            .with_depth_attachment_format(swapchain.borrow().depth_format())
+            .with_color_attachment_formats(vec![swapchain.borrow().image_format()])
             .build()
             .unwrap();
 
+        let test_atlas =
+            TaggedTextureAtlas::from_file(graphics_context.clone(), "test.toml".into()).unwrap();
+
         Self {
-            rendergraph: LinearRendergraph::new(graphics_context.clone(), swapchain.clone()),
             camera: Camera {
                 position: Vec3::ZERO,
                 rotation: Vec3::ZERO,
@@ -216,22 +258,24 @@ impl Scene for MainScene {
             rect_buffer,
             shader_data_buffer,
             graphics_pipeline,
+            test_image,
         }
     }
 
     fn tick_update(&mut self, _: FrameState) {}
 
     fn update(&mut self, frame_state: FrameState) {
-        println!("deltatime: {:.}", frame_state.delta_time);
-
         let (window_width, window_height) = frame_state.window.pixel_size().unwrap();
         let (window_width, window_height) = (window_width as f32, window_height as f32);
+
+        let movement_speed = 5.0;
+        let mouse_rotation_angle = 1.0;
 
         let input_state = frame_state.input_state.borrow();
 
         if frame_state.window.relative_mouse_mode_enabled() {
-            self.camera.rotation.z += -input_state.mouse_delta().x;
-            self.camera.rotation.x += input_state.mouse_delta().y;
+            self.camera.rotation.z += -input_state.mouse_delta().x * mouse_rotation_angle;
+            self.camera.rotation.x += input_state.mouse_delta().y * mouse_rotation_angle;
         }
 
         if input_state.key_pressed(sdl::Keycode::ESCAPE) {
@@ -242,23 +286,31 @@ impl Scene for MainScene {
         }
 
         if input_state.key_down(sdl::Keycode::W) {
-            self.camera.position.y += 0.05 * self.camera.rotation.z.to_radians().cos();
-            self.camera.position.x -= 0.05 * self.camera.rotation.z.to_radians().sin();
+            self.camera.position.y += (movement_speed * self.camera.rotation.z.to_radians().cos())
+                * frame_state.delta_time as f32;
+            self.camera.position.x -= (movement_speed * self.camera.rotation.z.to_radians().sin())
+                * frame_state.delta_time as f32;
         }
 
         if input_state.key_down(sdl::Keycode::A) {
-            self.camera.position.y -= 0.05 * self.camera.rotation.z.to_radians().sin();
-            self.camera.position.x -= 0.05 * self.camera.rotation.z.to_radians().cos();
+            self.camera.position.y -= (movement_speed * self.camera.rotation.z.to_radians().sin())
+                * frame_state.delta_time as f32;
+            self.camera.position.x -= (movement_speed * self.camera.rotation.z.to_radians().cos())
+                * frame_state.delta_time as f32;
         }
 
         if input_state.key_down(sdl::Keycode::S) {
-            self.camera.position.y -= 0.05 * self.camera.rotation.z.to_radians().cos();
-            self.camera.position.x += 0.05 * self.camera.rotation.z.to_radians().sin();
+            self.camera.position.y -= (movement_speed * self.camera.rotation.z.to_radians().cos())
+                * frame_state.delta_time as f32;
+            self.camera.position.x += (movement_speed * self.camera.rotation.z.to_radians().sin())
+                * frame_state.delta_time as f32;
         }
 
         if input_state.key_down(sdl::Keycode::D) {
-            self.camera.position.y += 0.05 * self.camera.rotation.z.to_radians().sin();
-            self.camera.position.x += 0.05 * self.camera.rotation.z.to_radians().cos();
+            self.camera.position.y += (movement_speed * self.camera.rotation.z.to_radians().sin())
+                * frame_state.delta_time as f32;
+            self.camera.position.x += (movement_speed * self.camera.rotation.z.to_radians().cos())
+                * frame_state.delta_time as f32;
         }
 
         self.shader_data_buffer.update(
@@ -277,7 +329,9 @@ impl Scene for MainScene {
             }],
         );
 
-        self.rendergraph
+        frame_state
+            .rendergraph
+            .borrow_mut()
             .start()
             .with_pass(None, |pass| {
                 pass.bind_graphics_pipeline(&self.graphics_pipeline)

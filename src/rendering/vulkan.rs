@@ -1,5 +1,7 @@
-use crate::rendering::Context;
+use crate::rendering::{Context, general_image_memory_barrier};
 use ash::{khr, vk};
+use image::ImageReader;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::File;
@@ -70,7 +72,7 @@ impl Drop for Swapchain {
 }
 
 impl Swapchain {
-    pub fn new(context: Rc<Context>) -> Result<Rc<Self>, vk::Result> {
+    pub fn new(context: Rc<Context>) -> Result<Rc<RefCell<Self>>, vk::Result> {
         unsafe {
             let (window_width, window_height) = context.window().pixel_size().unwrap();
 
@@ -139,7 +141,7 @@ impl Swapchain {
 
             let depth_image_view = ImageView::new(context.clone(), &depth_image)?;
 
-            Ok(Rc::new(Self {
+            Ok(Rc::new(RefCell::new(Self {
                 context,
                 handle,
                 swapchain_image_format,
@@ -148,7 +150,86 @@ impl Swapchain {
                 depth_image,
                 depth_image_view,
                 surface_handle,
-            }))
+            })))
+        }
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        unsafe {
+            self.context.device().device_wait_idle().unwrap();
+
+            let surface_instance =
+                khr::surface::Instance::new(self.context.entry(), &self.context.instance());
+
+            let surface_capabilities = surface_instance
+                .get_physical_device_surface_capabilities(
+                    *self.context.physical_device(),
+                    self.surface_handle,
+                )
+                .unwrap();
+
+            let extent = vk::Extent2D::default().width(width).height(height);
+
+            let swapchain_create_info = vk::SwapchainCreateInfoKHR::default()
+                .old_swapchain(self.handle)
+                .surface(self.surface_handle)
+                .min_image_count(surface_capabilities.min_image_count)
+                .image_format(self.swapchain_image_format)
+                .image_color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR)
+                .image_extent(extent)
+                .image_array_layers(1)
+                .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+                .pre_transform(vk::SurfaceTransformFlagsKHR::IDENTITY)
+                .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+                .present_mode(vk::PresentModeKHR::FIFO);
+
+            let swapchain_device =
+                khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
+
+            self.handle = swapchain_device
+                .create_swapchain(&swapchain_create_info, None)
+                .unwrap();
+
+            self.swapchain_images = swapchain_device
+                .get_swapchain_images(self.handle)
+                .unwrap()
+                .iter()
+                .map(|&handle| Image::from_handle(handle, self.swapchain_image_format))
+                .collect::<Vec<Rc<Image>>>();
+
+            let depth_format = [vk::Format::D32_SFLOAT, vk::Format::D16_UNORM]
+                .into_iter()
+                .find(|&format| {
+                    let format_properties = self
+                        .context
+                        .instance()
+                        .get_physical_device_format_properties(
+                            *self.context.physical_device(),
+                            format,
+                        );
+
+                    format_properties
+                        .optimal_tiling_features
+                        .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
+                })
+                .unwrap();
+
+            self.swapchain_image_views = self
+                .swapchain_images
+                .iter()
+                .map(|image| ImageView::new(self.context.clone(), image).unwrap())
+                .collect::<Vec<Rc<ImageView>>>();
+
+            self.depth_image = Image::new(
+                self.context.clone(),
+                depth_format,
+                extent.width,
+                extent.height,
+            )
+            .unwrap();
+
+            self.depth_image_view =
+                ImageView::new(self.context.clone(), &self.depth_image).unwrap();
         }
     }
 
@@ -255,6 +336,98 @@ impl Image {
                 layer_count: 1,
             }))
         }
+    }
+
+    pub fn from_file(
+        context: Rc<Context>,
+        format: vk::Format,
+        file: PathBuf,
+    ) -> Result<Rc<Self>, vk::Result> {
+        let image_data = ImageReader::open(file)
+            .unwrap()
+            .decode()
+            .expect("Failed to decode file {file}");
+
+        let (width, height) = (image_data.width(), image_data.height());
+
+        let image = Self::new(context.clone(), format, width, height).unwrap();
+
+        let command_buffer = CommandBuffer::new(context.clone()).unwrap();
+
+        let image_data = Buffer::mapped_from_slice(context.clone(), image_data.as_bytes()).unwrap();
+
+        unsafe {
+            let begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+
+            context
+                .device()
+                .begin_command_buffer(command_buffer.handle(), &begin_info)
+                .unwrap();
+
+            let image_memory_barriers = [vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                .src_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::GENERAL)
+                .image(image.handle())
+                .subresource_range(
+                    vk::ImageSubresourceRange::default()
+                        .level_count(image.mip_levels)
+                        .layer_count(image.layer_count)
+                        .aspect_mask(aspect_mask_from_format(format)),
+                )];
+
+            let dependency_info =
+                vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
+
+            context
+                .device()
+                .cmd_pipeline_barrier2(command_buffer.handle, &dependency_info);
+
+            let copy_regions = [vk::BufferImageCopy::default()
+                .image_subresource(
+                    vk::ImageSubresourceLayers::default()
+                        .aspect_mask(aspect_mask_from_format(format))
+                        .mip_level(0)
+                        .base_array_layer(0)
+                        .layer_count(1),
+                )
+                .image_extent(vk::Extent3D::default().width(width).height(height).depth(1))];
+
+            context.device().cmd_copy_buffer_to_image(
+                command_buffer.handle,
+                image_data.handle,
+                image.handle,
+                vk::ImageLayout::GENERAL,
+                &copy_regions,
+            );
+
+            context
+                .device()
+                .end_command_buffer(command_buffer.handle)
+                .unwrap();
+
+            let command_buffers = [command_buffer.handle];
+
+            let submit_infos = [vk::SubmitInfo::default().command_buffers(&command_buffers)];
+
+            let fence = Fence::new(context.clone(), false).unwrap();
+
+            context
+                .device()
+                .queue_submit(context.graphics_queue.handle, &submit_infos, fence.handle)
+                .unwrap();
+
+            context
+                .device()
+                .wait_for_fences(&[fence.handle], true, u64::MAX)
+                .unwrap();
+        }
+
+        Ok(image)
     }
 
     pub fn from_handle(handle: vk::Image, format: vk::Format) -> Rc<Self> {
@@ -371,17 +544,6 @@ impl ImageView {
             vk::Format::S8_UINT => AttachmentKind::Stencil,
             _ => AttachmentKind::Color,
         }
-    }
-}
-
-fn aspect_mask_from_format(format: vk::Format) -> vk::ImageAspectFlags {
-    match format {
-        vk::Format::D32_SFLOAT_S8_UINT | vk::Format::D16_UNORM_S8_UINT => {
-            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
-        }
-        vk::Format::D32_SFLOAT | vk::Format::D16_UNORM => vk::ImageAspectFlags::DEPTH,
-        vk::Format::S8_UINT => vk::ImageAspectFlags::STENCIL,
-        _ => vk::ImageAspectFlags::COLOR,
     }
 }
 
@@ -1461,5 +1623,16 @@ impl Device {
 
     pub fn handle(&self) -> ash::Device {
         self.handle.clone()
+    }
+}
+
+fn aspect_mask_from_format(format: vk::Format) -> vk::ImageAspectFlags {
+    match format {
+        vk::Format::D32_SFLOAT_S8_UINT | vk::Format::D16_UNORM_S8_UINT => {
+            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
+        }
+        vk::Format::D32_SFLOAT | vk::Format::D16_UNORM => vk::ImageAspectFlags::DEPTH,
+        vk::Format::S8_UINT => vk::ImageAspectFlags::STENCIL,
+        _ => vk::ImageAspectFlags::COLOR,
     }
 }

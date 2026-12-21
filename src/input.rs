@@ -263,10 +263,10 @@ impl InputState {
 
     pub fn update_mouse_motion(&mut self, position: Vec2, delta: Vec2) {
         self.mouse_motion_state.position = position;
-        self.mouse_motion_state.delta = delta;
+        self.mouse_motion_state.delta += delta;
     }
 
     pub fn update_mouse_scroll(&mut self, scroll: Vec2) {
-        self.mouse_motion_state.scroll = scroll;
+        self.mouse_motion_state.scroll += scroll;
     }
 }
