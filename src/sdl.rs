@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 #[allow(unused)]
 use std::{
     ffi::{CStr, CString},
@@ -11,7 +11,7 @@ use sdl3_sys::{
     audio::SDL_AudioDeviceID,
     camera::SDL_CameraID,
     error::SDL_GetError,
-    events::{SDL_Event, SDL_EventType, SDL_PollEvent},
+    events::{SDL_Event, SDL_EventType, SDL_PollEvent, SDL_WaitEvent},
     init::{SDL_Init, SDL_InitFlags, SDL_Quit},
     joystick::SDL_JoystickID,
     keyboard::{SDL_GetKeyName, SDL_KeyboardID},
@@ -777,12 +777,14 @@ impl From<SDL_Event> for Event {
 }
 
 pub struct EventIterator {
+    wait: Rc<RefCell<bool>>,
     raw_event: SDL_Event,
 }
 
 impl EventIterator {
-    fn new() -> Self {
+    fn new(wait: Rc<RefCell<bool>>) -> Self {
         Self {
+            wait,
             raw_event: SDL_Event::default(),
         }
     }
@@ -793,10 +795,18 @@ impl Iterator for EventIterator {
 
     fn next(&mut self) -> Option<Self::Item> {
         unsafe {
-            if SDL_PollEvent(std::ptr::from_mut(&mut self.raw_event)) {
-                Some(Event::from(self.raw_event))
+            if !*self.wait.borrow() {
+                if SDL_WaitEvent(std::ptr::from_mut(&mut self.raw_event)) {
+                    Some(Event::from(self.raw_event))
+                } else {
+                    None
+                }
             } else {
-                None
+                if SDL_PollEvent(std::ptr::from_mut(&mut self.raw_event)) {
+                    Some(Event::from(self.raw_event))
+                } else {
+                    None
+                }
             }
         }
     }
@@ -1013,8 +1023,8 @@ impl Context {
         unsafe { SDL_GetTicks() }
     }
 
-    pub fn events(&self) -> EventIterator {
-        EventIterator::new()
+    pub fn events(&self, wait: Rc<RefCell<bool>>) -> EventIterator {
+        EventIterator::new(wait)
     }
 }
 

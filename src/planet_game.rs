@@ -1,7 +1,8 @@
 mod scenes;
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
+use ash::vk;
 use glam::Vec2;
 
 use crate::{
@@ -23,6 +24,7 @@ pub struct PlanetGame {
     image_acquired_semaphore: Semaphore,
     render_complete_semaphores: Vec<Semaphore>,
     swapchain: Swapchain,
+    is_swapchain_okay: Rc<RefCell<bool>>,
     rendergraph: Rendergraph,
     sdl_context: sdl::Context,
     graphics_context: Rc<Context>,
@@ -65,6 +67,7 @@ impl PlanetGame {
 
         Self {
             swapchain,
+            is_swapchain_okay: Rc::new(RefCell::new(true)),
             input_state,
             scene_state,
             graphics_context,
@@ -92,15 +95,24 @@ impl PlanetGame {
 
             self.input_state.poll();
 
-            for event in self.sdl_context.events() {
+            for event in self.sdl_context.events(self.is_swapchain_okay.clone()) {
                 match event {
                     sdl::Event::Window {
                         event_type: sdl::EventType::WINDOW_RESIZED,
                         timestamp: _,
                         window_id: _,
-                        data_1: _,
-                        data_2: _,
-                    } => {}
+                        data_1,
+                        data_2,
+                    } => {
+                        self.swapchain.resize(data_1 as u32, data_2 as u32);
+                        self.render_complete_semaphores = (0..self.swapchain.image_count())
+                            .map(|_| Semaphore::new(self.graphics_context.clone()).unwrap())
+                            .collect();
+
+                        *self.is_swapchain_okay.borrow_mut() = true;
+
+                        self.render_loop(delta_time);
+                    }
                     sdl::Event::Quit {
                         event_type: _,
                         timestamp: _,
@@ -188,6 +200,16 @@ impl PlanetGame {
             );
 
             // render a frame
+            self.render_loop(delta_time);
+        }
+
+        unsafe {
+            self.graphics_context.device().device_wait_idle().unwrap();
+        }
+    }
+
+    fn render_loop(&mut self, delta_time: f64) {
+        if *self.is_swapchain_okay.borrow() {
             self.fence.wait().unwrap();
             self.fence.reset().unwrap();
 
@@ -212,21 +234,27 @@ impl PlanetGame {
                     self.rendergraph.ensure_end_called();
 
                     self.swapchain.transfer_image_layout_to_present(image_index);
-                    self.swapchain.present(
+                    match self.swapchain.present(
                         image_index,
                         vec![
                             self.render_complete_semaphores
                                 .get(image_index as usize)
                                 .unwrap(),
                         ],
-                    );
+                    ) {
+                        Err(vk::Result::ERROR_OUT_OF_DATE_KHR)
+                        | Err(vk::Result::SUBOPTIMAL_KHR) => {
+                            *self.is_swapchain_okay.borrow_mut() = false;
+                        }
+                        Err(err) => panic!("panicked with error {err}"),
+                        _ => (),
+                    }
                 }
-                Err(_) => {}
+                Err(vk::Result::ERROR_OUT_OF_DATE_KHR) | Err(vk::Result::SUBOPTIMAL_KHR) => {
+                    *self.is_swapchain_okay.borrow_mut() = false;
+                }
+                Err(err) => panic!("panicked with error {err}"),
             }
-        }
-
-        unsafe {
-            self.graphics_context.device().device_wait_idle().unwrap();
         }
     }
 }

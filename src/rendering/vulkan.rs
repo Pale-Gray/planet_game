@@ -41,9 +41,7 @@ pub struct Swapchain {
     handle: vk::SwapchainKHR,
     swapchain_image_format: vk::Format,
     swapchain_images: Vec<Image>,
-    swapchain_image_views: Vec<ImageView>,
     depth_image: Image,
-    depth_image_view: ImageView,
     surface_handle: vk::SurfaceKHR,
 }
 
@@ -124,24 +122,15 @@ impl Swapchain {
                 })
                 .unwrap();
 
-            let swapchain_image_views = swapchain_images
-                .iter()
-                .map(|image| ImageView::new(context.clone(), image).unwrap())
-                .collect::<Vec<ImageView>>();
-
             let depth_image =
                 Image::new(context.clone(), depth_format, extent.width, extent.height)?;
-
-            let depth_image_view = ImageView::new(context.clone(), &depth_image)?;
 
             Ok(Self {
                 context,
                 handle,
                 swapchain_image_format,
                 swapchain_images,
-                swapchain_image_views,
                 depth_image,
-                depth_image_view,
                 surface_handle,
             })
         }
@@ -179,9 +168,13 @@ impl Swapchain {
             let swapchain_device =
                 khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
 
+            let old_swapchain = self.handle;
+
             self.handle = swapchain_device
                 .create_swapchain(&swapchain_create_info, None)
                 .unwrap();
+
+            swapchain_device.destroy_swapchain(old_swapchain, None);
 
             self.swapchain_images = swapchain_device
                 .get_swapchain_images(self.handle)
@@ -209,12 +202,6 @@ impl Swapchain {
                 })
                 .unwrap();
 
-            self.swapchain_image_views = self
-                .swapchain_images
-                .iter()
-                .map(|image| ImageView::new(self.context.clone(), image).unwrap())
-                .collect::<Vec<ImageView>>();
-
             self.depth_image = Image::new(
                 self.context.clone(),
                 depth_format,
@@ -222,9 +209,6 @@ impl Swapchain {
                 extent.height,
             )
             .unwrap();
-
-            self.depth_image_view =
-                ImageView::new(self.context.clone(), &self.depth_image).unwrap();
         }
     }
 
@@ -318,7 +302,12 @@ impl Swapchain {
         }
     }
 
-    pub fn present(&self, image_index: u32, wait_semaphores: Vec<&Semaphore>) {
+    /// note: returns if the swapchain is suboptimal or not
+    pub fn present(
+        &self,
+        image_index: u32,
+        wait_semaphores: Vec<&Semaphore>,
+    ) -> Result<(), vk::Result> {
         unsafe {
             let wait_semaphores = wait_semaphores
                 .iter()
@@ -333,9 +322,18 @@ impl Swapchain {
             let swapchain_device =
                 khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
 
-            swapchain_device
+            match swapchain_device
                 .queue_present(self.context.graphics_queue().handle(), &present_info)
-                .unwrap();
+            {
+                Ok(suboptimal) => {
+                    if suboptimal {
+                        Err(vk::Result::SUBOPTIMAL_KHR)
+                    } else {
+                        Ok(())
+                    }
+                }
+                Err(err) => Err(err),
+            }
         }
     }
 
@@ -351,10 +349,6 @@ impl Swapchain {
         self.swapchain_images.get(index)
     }
 
-    pub fn image_view(&self, index: usize) -> Option<&ImageView> {
-        self.swapchain_image_views.get(index)
-    }
-
     pub fn image_format(&self) -> vk::Format {
         self.swapchain_image_format
     }
@@ -365,10 +359,6 @@ impl Swapchain {
 
     pub fn depth_image(&self) -> &Image {
         &self.depth_image
-    }
-
-    pub fn depth_image_view(&self) -> &ImageView {
-        &self.depth_image_view
     }
 }
 
