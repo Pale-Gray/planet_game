@@ -1,28 +1,31 @@
-use std::{cell::RefCell, rc::Rc};
+mod scenes;
 
-use ash::vk;
-use glam::{Mat3, Mat4, Vec2, Vec3, camera};
-use shaderc::ShaderKind;
+use std::rc::Rc;
+
+use glam::Vec2;
 
 use crate::{
     input::InputState,
+    planet_game::scenes::MainScene,
     rendering::{
-        Context, LinearRendergraph,
-        vulkan::{
-            Buffer, GraphicsPipeline, Image, ImageDescriptorSet, ImageView, ShaderModule, Swapchain,
-        },
+        Context, Rendergraph,
+        vulkan::{Fence, Semaphore, Swapchain},
     },
-    scene::{MainScene, SceneState},
+    scene::SceneState,
     sdl::{self},
 };
 
 pub struct PlanetGame {
-    swapchain: Rc<RefCell<Swapchain>>,
+    window: sdl::Window,
+    input_state: InputState,
     scene_state: SceneState,
-    input_state: Rc<RefCell<InputState>>,
+    fence: Fence,
+    image_acquired_semaphore: Semaphore,
+    render_complete_semaphores: Vec<Semaphore>,
+    swapchain: Swapchain,
+    rendergraph: Rendergraph,
+    sdl_context: sdl::Context,
     graphics_context: Rc<Context>,
-    sdl_context: Rc<sdl::Context>,
-    window: Rc<sdl::Window>,
 }
 
 const TICK_DELTA_TIME: f64 = 1.0 / 30.0;
@@ -38,42 +41,39 @@ impl PlanetGame {
         let primary_display = sdl_context.get_primary_display().unwrap();
         let sdl::Rect { x: _, y: _, w, h } = primary_display.rect().unwrap();
 
-        let window = Rc::new(
-            sdl_context
-                .create_window(
-                    "Planet Game",
-                    w / 2,
-                    h / 2,
-                    sdl::WindowFlags::RESIZABLE | sdl::WindowFlags::VULKAN,
-                )
-                .expect("failed to create SDL window"),
-        );
+        let window = sdl_context
+            .create_window(
+                "Planet Game",
+                w / 2,
+                h / 2,
+                sdl::WindowFlags::RESIZABLE | sdl::WindowFlags::VULKAN,
+            )
+            .expect("failed to create SDL window");
         let graphics_context = Context::from_window(&window).unwrap();
         let swapchain = Swapchain::new(graphics_context.clone()).unwrap();
-        let input_state = Rc::new(RefCell::new(InputState::new(
-            sdl_context.clone(),
-            window.clone(),
-        )));
-
-        let mut scene_state = SceneState::new(
-            graphics_context.clone(),
-            sdl_context.clone(),
-            swapchain.clone(),
-            input_state.clone(),
-            window.clone(),
-        );
-
-        scene_state.change_scene::<MainScene>();
+        let input_state = InputState::new();
+        let mut scene_state = SceneState::new();
+        scene_state.change_scene::<MainScene>(&graphics_context);
+        let rendergraph = Rendergraph::new(graphics_context.clone());
+        let fence = Fence::new(graphics_context.clone(), true).unwrap();
+        let image_acquired_semaphore = Semaphore::new(graphics_context.clone()).unwrap();
+        let render_complete_semaphores = (0..swapchain.image_count())
+            .map(|_| Semaphore::new(graphics_context.clone()).unwrap())
+            .collect();
 
         window.set_visible(true).unwrap();
 
         Self {
+            swapchain,
             input_state,
+            scene_state,
+            graphics_context,
             sdl_context,
             window,
-            graphics_context,
-            swapchain,
-            scene_state,
+            rendergraph,
+            fence,
+            image_acquired_semaphore,
+            render_complete_semaphores,
         }
     }
 
@@ -90,7 +90,7 @@ impl PlanetGame {
             delta_time = (current - previous) as f64 / 1000.0;
             previous = current;
 
-            self.input_state.borrow_mut().poll();
+            self.input_state.poll();
 
             for event in self.sdl_context.events() {
                 match event {
@@ -98,19 +98,9 @@ impl PlanetGame {
                         event_type: sdl::EventType::WINDOW_RESIZED,
                         timestamp: _,
                         window_id: _,
-                        data_1,
-                        data_2,
-                    } => {
-                        println!("resize");
-
-                        if data_1 > 0 && data_2 > 0 {
-                            self.scene_state.recreate_rendergraph();
-
-                            self.swapchain
-                                .borrow_mut()
-                                .resize(data_1 as u32, data_2 as u32);
-                        }
-                    }
+                        data_1: _,
+                        data_2: _,
+                    } => {}
                     sdl::Event::Quit {
                         event_type: _,
                         timestamp: _,
@@ -130,7 +120,7 @@ impl PlanetGame {
                         down,
                         repeat: false,
                     } => {
-                        self.input_state.borrow_mut().update_key_state(key, down);
+                        self.input_state.update_key_state(key, down);
                     }
                     sdl::Event::MouseButton {
                         event_type: _,
@@ -144,7 +134,6 @@ impl PlanetGame {
                         y: _,
                     } => {
                         self.input_state
-                            .borrow_mut()
                             .update_mouse_button_state(button.into(), down);
                     }
                     sdl::Event::MouseMotion {
@@ -159,22 +148,7 @@ impl PlanetGame {
                         yrel,
                     } => {
                         self.input_state
-                            .borrow_mut()
                             .update_mouse_motion(Vec2::new(x, y), Vec2::new(xrel, yrel));
-                    }
-                    sdl::Event::TouchFinger {
-                        event_type: _,
-                        timestamp: _,
-                        touch_id: _,
-                        finger_id: _,
-                        x: _,
-                        y: _,
-                        dx: _,
-                        dy: _,
-                        pressure: _,
-                        window_id: _,
-                    } => {
-                        println!("e");
                     }
                     sdl::Event::MouseWheel {
                         event_type: _,
@@ -189,9 +163,7 @@ impl PlanetGame {
                         integer_x: _,
                         integer_y: _,
                     } => {
-                        self.input_state
-                            .borrow_mut()
-                            .update_mouse_scroll(Vec2::new(x, y));
+                        self.input_state.update_mouse_scroll(Vec2::new(x, y));
                     }
                     _ => (),
                 }
@@ -200,19 +172,61 @@ impl PlanetGame {
             if elapsed_time >= TICK_DELTA_TIME {
                 elapsed_time -= TICK_DELTA_TIME;
 
-                self.scene_state.tick_update(delta_time, TICK_DELTA_TIME);
+                // call tick update on scene
+                self.scene_state.tick_update_scene(
+                    &self.input_state,
+                    self.window.pixel_size().unwrap().into(),
+                    TICK_DELTA_TIME,
+                );
             }
 
-            if !self.scene_state.should_render_frame() {
-                let (width, height) = self.window.pixel_size().unwrap();
-                self.swapchain
-                    .borrow_mut()
-                    .resize(width as u32, height as u32);
+            // call update on scene
+            self.scene_state.update_scene(
+                &self.input_state,
+                self.window.pixel_size().unwrap().into(),
+                delta_time,
+            );
 
-                self.scene_state.update(delta_time, TICK_DELTA_TIME);
-            } else {
-                self.scene_state.update(delta_time, TICK_DELTA_TIME);
+            // render a frame
+            self.fence.wait().unwrap();
+            self.fence.reset().unwrap();
+
+            match self
+                .swapchain
+                .acquire_next_image(Some(&self.image_acquired_semaphore))
+            {
+                Ok((swapchain_image, image_index)) => {
+                    self.scene_state.render_scene_frame(
+                        &mut self.rendergraph,
+                        &self.fence,
+                        &self.image_acquired_semaphore,
+                        self.render_complete_semaphores
+                            .get(image_index as usize)
+                            .unwrap(),
+                        swapchain_image,
+                        self.swapchain.depth_image(),
+                        self.window.pixel_size().unwrap().into(),
+                        delta_time,
+                    );
+
+                    self.rendergraph.ensure_end_called();
+
+                    self.swapchain.transfer_image_layout_to_present(image_index);
+                    self.swapchain.present(
+                        image_index,
+                        vec![
+                            self.render_complete_semaphores
+                                .get(image_index as usize)
+                                .unwrap(),
+                        ],
+                    );
+                }
+                Err(_) => {}
             }
+        }
+
+        unsafe {
+            self.graphics_context.device().device_wait_idle().unwrap();
         }
     }
 }

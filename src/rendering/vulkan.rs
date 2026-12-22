@@ -1,7 +1,6 @@
 use crate::rendering::{Context, general_image_memory_barrier};
 use ash::{khr, vk};
 use image::ImageReader;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::File;
@@ -11,26 +10,20 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use vk_mem::Alloc;
 
-pub trait Handle {
-    type Handle;
-
-    fn handle(&self) -> Self::Handle;
-}
-
 pub struct Queue {
     handle: vk::Queue,
     family_index: u32,
 }
 
 impl Queue {
-    pub fn new(device: &ash::Device, family_index: u32) -> Rc<Self> {
+    pub fn new(device: &ash::Device, family_index: u32) -> Self {
         unsafe {
             let handle = device.get_device_queue(family_index, 0);
 
-            Rc::new(Self {
+            Self {
                 handle,
                 family_index,
-            })
+            }
         }
     }
 
@@ -47,10 +40,10 @@ pub struct Swapchain {
     context: Rc<Context>,
     handle: vk::SwapchainKHR,
     swapchain_image_format: vk::Format,
-    swapchain_images: Vec<Rc<Image>>,
-    swapchain_image_views: Vec<Rc<ImageView>>,
-    depth_image: Rc<Image>,
-    depth_image_view: Rc<ImageView>,
+    swapchain_images: Vec<Image>,
+    swapchain_image_views: Vec<ImageView>,
+    depth_image: Image,
+    depth_image_view: ImageView,
     surface_handle: vk::SurfaceKHR,
 }
 
@@ -72,7 +65,7 @@ impl Drop for Swapchain {
 }
 
 impl Swapchain {
-    pub fn new(context: Rc<Context>) -> Result<Rc<RefCell<Self>>, vk::Result> {
+    pub fn new(context: Rc<Context>) -> Result<Self, vk::Result> {
         unsafe {
             let (window_width, window_height) = context.window().pixel_size().unwrap();
 
@@ -115,8 +108,8 @@ impl Swapchain {
             let swapchain_images = swapchain_device
                 .get_swapchain_images(handle)?
                 .iter()
-                .map(|&handle| Image::from_handle(handle, swapchain_image_format))
-                .collect::<Vec<Rc<Image>>>();
+                .map(|&handle| Image::from_handle(context.clone(), handle, swapchain_image_format))
+                .collect::<Vec<Image>>();
 
             let depth_format = [vk::Format::D32_SFLOAT, vk::Format::D16_UNORM]
                 .into_iter()
@@ -134,14 +127,14 @@ impl Swapchain {
             let swapchain_image_views = swapchain_images
                 .iter()
                 .map(|image| ImageView::new(context.clone(), image).unwrap())
-                .collect::<Vec<Rc<ImageView>>>();
+                .collect::<Vec<ImageView>>();
 
             let depth_image =
                 Image::new(context.clone(), depth_format, extent.width, extent.height)?;
 
             let depth_image_view = ImageView::new(context.clone(), &depth_image)?;
 
-            Ok(Rc::new(RefCell::new(Self {
+            Ok(Self {
                 context,
                 handle,
                 swapchain_image_format,
@@ -150,7 +143,7 @@ impl Swapchain {
                 depth_image,
                 depth_image_view,
                 surface_handle,
-            })))
+            })
         }
     }
 
@@ -194,8 +187,10 @@ impl Swapchain {
                 .get_swapchain_images(self.handle)
                 .unwrap()
                 .iter()
-                .map(|&handle| Image::from_handle(handle, self.swapchain_image_format))
-                .collect::<Vec<Rc<Image>>>();
+                .map(|&handle| {
+                    Image::from_handle(self.context.clone(), handle, self.swapchain_image_format)
+                })
+                .collect::<Vec<Image>>();
 
             let depth_format = [vk::Format::D32_SFLOAT, vk::Format::D16_UNORM]
                 .into_iter()
@@ -218,7 +213,7 @@ impl Swapchain {
                 .swapchain_images
                 .iter()
                 .map(|image| ImageView::new(self.context.clone(), image).unwrap())
-                .collect::<Vec<Rc<ImageView>>>();
+                .collect::<Vec<ImageView>>();
 
             self.depth_image = Image::new(
                 self.context.clone(),
@@ -233,6 +228,117 @@ impl Swapchain {
         }
     }
 
+    pub fn acquire_next_image(
+        &self,
+        signal_semaphore: Option<&Semaphore>,
+    ) -> Result<(&Image, u32), vk::Result> {
+        let fence = Fence::new(self.context.clone(), false).unwrap();
+
+        unsafe {
+            let swapchain_device = khr::swapchain::Device::new(
+                &self.context.instance.handle,
+                &self.context.device.handle,
+            );
+
+            match swapchain_device.acquire_next_image(
+                self.handle,
+                u64::MAX,
+                if let Some(semaphore) = signal_semaphore {
+                    semaphore.handle
+                } else {
+                    vk::Semaphore::null()
+                },
+                fence.handle,
+            ) {
+                Ok((index, suboptimal)) => {
+                    fence.wait().unwrap();
+
+                    if suboptimal {
+                        Err(vk::Result::SUBOPTIMAL_KHR)
+                    } else {
+                        Ok((self.swapchain_images.get(index as usize).unwrap(), index))
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+
+    pub fn transfer_image_layout_to_present(&self, image_index: u32) {
+        unsafe {
+            let fence = Fence::new(self.context.clone(), false).unwrap();
+
+            let command_buffer = CommandBuffer::new(self.context.clone()).unwrap();
+
+            let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+
+            self.context
+                .device()
+                .begin_command_buffer(command_buffer.handle(), &command_buffer_begin_info)
+                .unwrap();
+
+            let image_memory_barriers = [general_image_memory_barrier(
+                self.swapchain_images.get(image_index as usize).unwrap(),
+                vk::ImageLayout::GENERAL,
+                vk::ImageLayout::PRESENT_SRC_KHR,
+            )];
+
+            let dependency_info =
+                vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
+
+            self.context
+                .device()
+                .cmd_pipeline_barrier2(command_buffer.handle(), &dependency_info);
+
+            self.context
+                .device()
+                .end_command_buffer(command_buffer.handle())
+                .unwrap();
+
+            let command_buffer_submit_infos =
+                [vk::CommandBufferSubmitInfo::default().command_buffer(command_buffer.handle())];
+
+            let submit_infos =
+                [vk::SubmitInfo2::default().command_buffer_infos(&command_buffer_submit_infos)];
+
+            self.context
+                .device()
+                .queue_submit2(
+                    self.context.graphics_queue().handle(),
+                    &submit_infos,
+                    fence.handle(),
+                )
+                .unwrap();
+
+            self.context
+                .device()
+                .wait_for_fences(&[fence.handle()], true, u64::MAX)
+                .unwrap();
+        }
+    }
+
+    pub fn present(&self, image_index: u32, wait_semaphores: Vec<&Semaphore>) {
+        unsafe {
+            let wait_semaphores = wait_semaphores
+                .iter()
+                .map(|semaphore| semaphore.handle)
+                .collect::<Vec<vk::Semaphore>>();
+
+            let present_info = vk::PresentInfoKHR::default()
+                .wait_semaphores(&wait_semaphores)
+                .swapchains(std::slice::from_ref(&self.handle))
+                .image_indices(std::slice::from_ref(&image_index));
+
+            let swapchain_device =
+                khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
+
+            swapchain_device
+                .queue_present(self.context.graphics_queue().handle(), &present_info)
+                .unwrap();
+        }
+    }
+
     pub fn handle(&self) -> vk::SwapchainKHR {
         self.handle
     }
@@ -241,11 +347,11 @@ impl Swapchain {
         self.swapchain_images.len()
     }
 
-    pub fn image(&self, index: usize) -> Option<&Rc<Image>> {
+    pub fn image(&self, index: usize) -> Option<&Image> {
         self.swapchain_images.get(index)
     }
 
-    pub fn image_view(&self, index: usize) -> Option<&Rc<ImageView>> {
+    pub fn image_view(&self, index: usize) -> Option<&ImageView> {
         self.swapchain_image_views.get(index)
     }
 
@@ -257,11 +363,11 @@ impl Swapchain {
         self.depth_image.format()
     }
 
-    pub fn depth_image(&self) -> &Rc<Image> {
+    pub fn depth_image(&self) -> &Image {
         &self.depth_image
     }
 
-    pub fn depth_image_view(&self) -> &Rc<ImageView> {
+    pub fn depth_image_view(&self) -> &ImageView {
         &self.depth_image_view
     }
 }
@@ -274,6 +380,7 @@ pub struct Image {
     usage: vk::ImageUsageFlags,
     mip_levels: u32,
     layer_count: u32,
+    image_view: ImageView,
 }
 
 impl Drop for Image {
@@ -299,7 +406,7 @@ impl Image {
         format: vk::Format,
         width: u32,
         height: u32,
-    ) -> Result<Rc<Self>, vk::Result> {
+    ) -> Result<Self, vk::Result> {
         unsafe {
             let usage = image_usage_from_format(format)
                 | vk::ImageUsageFlags::TRANSFER_SRC
@@ -326,15 +433,18 @@ impl Image {
                 .allocator()
                 .create_image(&image_create_info, &allocation_create_info)?;
 
-            Ok(Rc::new(Self {
-                context: Some(context),
+            let image_view = ImageView::from_parts(context.clone(), format, 1, 1, handle)?;
+
+            Ok(Self {
+                context: Some(context.clone()),
                 allocation: Some(allocation),
                 handle,
                 format,
                 usage,
                 mip_levels: 1,
                 layer_count: 1,
-            }))
+                image_view,
+            })
         }
     }
 
@@ -342,7 +452,7 @@ impl Image {
         context: Rc<Context>,
         format: vk::Format,
         file: PathBuf,
-    ) -> Result<Rc<Self>, vk::Result> {
+    ) -> Result<Self, vk::Result> {
         let image_data = ImageReader::open(file)
             .unwrap()
             .decode()
@@ -430,8 +540,10 @@ impl Image {
         Ok(image)
     }
 
-    pub fn from_handle(handle: vk::Image, format: vk::Format) -> Rc<Self> {
-        Rc::new(Self {
+    pub fn from_handle(context: Rc<Context>, handle: vk::Image, format: vk::Format) -> Self {
+        let image_view = ImageView::from_parts(context.clone(), format, 1, 1, handle).unwrap();
+
+        Self {
             context: None,
             allocation: None,
             handle,
@@ -442,11 +554,16 @@ impl Image {
                 | vk::ImageUsageFlags::SAMPLED,
             mip_levels: 1,
             layer_count: 1,
-        })
+            image_view,
+        }
     }
 
     pub fn handle(&self) -> vk::Image {
         self.handle
+    }
+
+    pub fn image_view(&self) -> &ImageView {
+        &self.image_view
     }
 
     pub fn format(&self) -> vk::Format {
@@ -501,7 +618,7 @@ impl Drop for ImageView {
 }
 
 impl ImageView {
-    pub fn new(context: Rc<Context>, image: &Rc<Image>) -> Result<Rc<Self>, vk::Result> {
+    pub fn new(context: Rc<Context>, image: &Image) -> Result<Self, vk::Result> {
         unsafe {
             let subresource_range = vk::ImageSubresourceRange::default()
                 .aspect_mask(aspect_mask_from_format(image.format()))
@@ -518,12 +635,44 @@ impl ImageView {
                 .device()
                 .create_image_view(&image_view_create_info, None)?;
 
-            Ok(Rc::new(Self {
+            Ok(Self {
                 context,
                 handle,
                 format: image.format(),
                 subresource_range,
-            }))
+            })
+        }
+    }
+
+    pub fn from_parts(
+        context: Rc<Context>,
+        format: vk::Format,
+        level_count: u32,
+        layer_count: u32,
+        image_handle: vk::Image,
+    ) -> Result<Self, vk::Result> {
+        unsafe {
+            let subresource_range = vk::ImageSubresourceRange::default()
+                .aspect_mask(aspect_mask_from_format(format))
+                .level_count(level_count)
+                .layer_count(layer_count);
+
+            let image_view_create_info = vk::ImageViewCreateInfo::default()
+                .image(image_handle)
+                .view_type(vk::ImageViewType::TYPE_2D)
+                .format(format)
+                .subresource_range(subresource_range);
+
+            let handle = context
+                .device()
+                .create_image_view(&image_view_create_info, None)?;
+
+            Ok(Self {
+                context,
+                handle,
+                format,
+                subresource_range,
+            })
         }
     }
 
@@ -569,7 +718,7 @@ impl Sampler {
         min_filter: vk::Filter,
         mag_filter: vk::Filter,
         mipmap_mode: vk::SamplerMipmapMode,
-    ) -> Result<Rc<Self>, vk::Result> {
+    ) -> Result<Self, vk::Result> {
         unsafe {
             let sampler_create_info = vk::SamplerCreateInfo::default()
                 .mag_filter(mag_filter)
@@ -581,7 +730,7 @@ impl Sampler {
                 .device()
                 .create_sampler(&sampler_create_info, None)?;
 
-            Ok(Rc::new(Self { context, handle }))
+            Ok(Self { context, handle })
         }
     }
 
@@ -607,7 +756,7 @@ impl Drop for Fence {
 }
 
 impl Fence {
-    pub fn new(context: Rc<Context>, signaled: bool) -> Result<Rc<Self>, vk::Result> {
+    pub fn new(context: Rc<Context>, signaled: bool) -> Result<Self, vk::Result> {
         unsafe {
             let mut fence_create_info = vk::FenceCreateInfo::default();
             if signaled {
@@ -616,7 +765,7 @@ impl Fence {
 
             let handle = context.device().create_fence(&fence_create_info, None)?;
 
-            Ok(Rc::new(Self { context, handle }))
+            Ok(Self { context, handle })
         }
     }
 
@@ -654,7 +803,7 @@ impl Drop for Semaphore {
 }
 
 impl Semaphore {
-    pub fn new(context: Rc<Context>) -> Result<Rc<Self>, vk::Result> {
+    pub fn new(context: Rc<Context>) -> Result<Self, vk::Result> {
         unsafe {
             let semaphore_create_info = vk::SemaphoreCreateInfo::default();
 
@@ -662,7 +811,7 @@ impl Semaphore {
                 .device()
                 .create_semaphore(&semaphore_create_info, None)?;
 
-            Ok(Rc::new(Self { context, handle }))
+            Ok(Self { context, handle })
         }
     }
 
@@ -690,7 +839,7 @@ impl Drop for CommandBuffer {
 }
 
 impl CommandBuffer {
-    pub fn new(context: Rc<Context>) -> Result<Rc<Self>, vk::Result> {
+    pub fn new(context: Rc<Context>) -> Result<Self, vk::Result> {
         unsafe {
             let command_buffer_allocate_info = vk::CommandBufferAllocateInfo::default()
                 .command_pool(*context.command_pool())
@@ -702,11 +851,11 @@ impl CommandBuffer {
                 .first()
                 .unwrap();
 
-            Ok(Rc::new(Self { context, handle }))
+            Ok(Self { context, handle })
         }
     }
 
-    pub fn begin(self: &Rc<Self>) -> Result<&Rc<Self>, vk::Result> {
+    pub fn begin(&self) -> Result<&Self, vk::Result> {
         let begin_info = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
 
@@ -719,7 +868,7 @@ impl CommandBuffer {
         Ok(self)
     }
 
-    pub fn end(self: &Rc<Self>) -> Result<&Rc<Self>, vk::Result> {
+    pub fn end(&self) -> Result<&Self, vk::Result> {
         unsafe {
             self.context.device().end_command_buffer(self.handle)?;
         }
@@ -756,7 +905,7 @@ impl ShaderModule {
         context: Rc<Context>,
         shader_kind: shaderc::ShaderKind,
         path: PathBuf,
-    ) -> Result<Rc<Self>, vk::Result> {
+    ) -> Result<Self, vk::Result> {
         unsafe {
             let mut file = File::open(path.clone()).unwrap_or_else(|_| {
                 panic!("failed to open file at {}", path.clone().to_str().unwrap())
@@ -776,11 +925,11 @@ impl ShaderModule {
                 .device()
                 .create_shader_module(&shader_module_create_info, None)?;
 
-            Ok(Rc::new(Self {
+            Ok(Self {
                 context,
                 handle,
                 shader_kind,
-            }))
+            })
         }
     }
 
@@ -833,7 +982,7 @@ impl GraphicsPipeline {
         descriptor_set_layouts: &[vk::DescriptorSetLayout],
         color_attachment_formats: &[vk::Format],
         depth_attachment_format: vk::Format,
-    ) -> Result<Rc<Self>, vk::Result> {
+    ) -> Result<Self, vk::Result> {
         unsafe {
             let push_constant_ranges = [vk::PushConstantRange::default()
                 .stage_flags(vk::ShaderStageFlags::VERTEX)
@@ -917,11 +1066,11 @@ impl GraphicsPipeline {
                 .first()
                 .unwrap();
 
-            Ok(Rc::new(Self {
+            Ok(Self {
                 context,
                 pipeline_layout,
                 handle,
-            }))
+            })
         }
     }
 
@@ -1058,7 +1207,7 @@ impl GraphicsPipelineBuilder {
         self
     }
 
-    pub fn build(&self) -> Result<Rc<GraphicsPipeline>, vk::Result> {
+    pub fn build(&self) -> Result<GraphicsPipeline, vk::Result> {
         unsafe {
             let mut pipeline_layout_create_info = vk::PipelineLayoutCreateInfo::default();
             if !self.push_constant_ranges.is_empty() {
@@ -1155,11 +1304,11 @@ impl GraphicsPipelineBuilder {
                 .first()
                 .unwrap();
 
-            Ok(Rc::new(GraphicsPipeline {
+            Ok(GraphicsPipeline {
                 context: self.context.clone(),
                 pipeline_layout,
                 handle,
-            }))
+            })
         }
     }
 }
@@ -1246,13 +1395,13 @@ impl ImageDescriptorSetBuilder {
     pub fn add_image(&mut self, name: &str, image: &Rc<Image>) -> &mut Self {
         self.image_views.push((
             String::from(name),
-            ImageView::new(self.context.clone(), image).unwrap(),
+            Rc::new(ImageView::new(self.context.clone(), image).unwrap()),
         ));
 
         self
     }
 
-    pub fn build(&self) -> Result<Rc<ImageDescriptorSet>, vk::Result> {
+    pub fn build(&self) -> Result<ImageDescriptorSet, vk::Result> {
         unsafe {
             let descriptor_binding_flags = [vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT];
 
@@ -1299,12 +1448,12 @@ impl ImageDescriptorSetBuilder {
                 let descriptor_info = ImageDescriptorInfo::new(
                     index as u32,
                     image_view.clone(),
-                    Sampler::new(
+                    Rc::new(Sampler::new(
                         self.context.clone(),
                         vk::Filter::NEAREST,
                         vk::Filter::NEAREST,
                         vk::SamplerMipmapMode::LINEAR,
-                    )?,
+                    )?),
                 );
 
                 descriptors.push(
@@ -1328,12 +1477,12 @@ impl ImageDescriptorSetBuilder {
                 .device()
                 .update_descriptor_sets(&write_descriptor_sets, &[]);
 
-            Ok(Rc::new(ImageDescriptorSet {
+            Ok(ImageDescriptorSet {
                 context: self.context.clone(),
                 layout: layouts[0],
                 handle,
                 descriptors: descriptor_infos,
-            }))
+            })
         }
     }
 }
@@ -1374,7 +1523,7 @@ impl<T> Drop for Buffer<T> {
 }
 
 impl<T> Buffer<T> {
-    pub fn sized(context: Rc<Context>, element_count: usize) -> Result<Rc<Self>, vk::Result> {
+    pub fn sized(context: Rc<Context>, element_count: usize) -> Result<Self, vk::Result> {
         unsafe {
             let buffer_size = size_of::<T>() * element_count;
 
@@ -1400,7 +1549,7 @@ impl<T> Buffer<T> {
                 .device()
                 .get_buffer_device_address(&device_address_info);
 
-            Ok(Rc::new(Self {
+            Ok(Self {
                 phantom: PhantomData,
                 context,
                 handle,
@@ -1408,11 +1557,11 @@ impl<T> Buffer<T> {
                 buffer_size,
                 element_count,
                 device_address,
-            }))
+            })
         }
     }
 
-    pub fn from_slice(context: Rc<Context>, slice: &[T]) -> Result<Rc<Self>, vk::Result> {
+    pub fn from_slice(context: Rc<Context>, slice: &[T]) -> Result<Self, vk::Result> {
         unsafe {
             let buffer_size = size_of_val(slice);
 
@@ -1438,7 +1587,7 @@ impl<T> Buffer<T> {
                 .device()
                 .get_buffer_device_address(&device_address_info);
 
-            let buffer = Rc::new(Self {
+            let buffer = Self {
                 phantom: PhantomData,
                 context,
                 allocation,
@@ -1446,14 +1595,14 @@ impl<T> Buffer<T> {
                 buffer_size,
                 element_count: slice.len(),
                 device_address,
-            });
+            };
 
             buffer.update(0, slice);
             Ok(buffer)
         }
     }
 
-    pub fn mapped_from_slice(context: Rc<Context>, slice: &[T]) -> Result<Rc<Self>, vk::Result> {
+    pub fn mapped_from_slice(context: Rc<Context>, slice: &[T]) -> Result<Self, vk::Result> {
         unsafe {
             let buffer_size = size_of_val(slice);
 
@@ -1485,7 +1634,7 @@ impl<T> Buffer<T> {
                 .device()
                 .get_buffer_device_address(&device_address_info);
 
-            Ok(Rc::new(Self {
+            Ok(Self {
                 phantom: PhantomData,
                 context,
                 handle,
@@ -1493,7 +1642,7 @@ impl<T> Buffer<T> {
                 buffer_size,
                 element_count: slice.len(),
                 device_address,
-            }))
+            })
         }
     }
 
@@ -1577,11 +1726,11 @@ impl Instance {
     pub fn new(
         entry: &ash::Entry,
         instance_create_info: &vk::InstanceCreateInfo,
-    ) -> Result<Rc<Self>, vk::Result> {
+    ) -> Result<Self, vk::Result> {
         unsafe {
             let handle = entry.create_instance(instance_create_info, None)?;
 
-            Ok(Rc::new(Self { handle }))
+            Ok(Self { handle })
         }
     }
 
@@ -1607,17 +1756,17 @@ impl Drop for Device {
 
 impl Device {
     pub fn new(
-        instance: &Rc<Instance>,
+        instance: &Instance,
         physical_device: &vk::PhysicalDevice,
         device_create_info: &vk::DeviceCreateInfo,
-    ) -> Result<Rc<Self>, vk::Result> {
+    ) -> Result<Self, vk::Result> {
         unsafe {
             let handle =
                 instance
                     .handle()
                     .create_device(*physical_device, device_create_info, None)?;
 
-            Ok(Rc::new(Self { handle }))
+            Ok(Self { handle })
         }
     }
 

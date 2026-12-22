@@ -943,12 +943,12 @@ impl Display {
 pub struct Context;
 
 impl Context {
-    pub fn new(flags: InitFlags) -> SDLResult<Rc<Self>> {
+    pub fn new(flags: InitFlags) -> SDLResult<Self> {
         unsafe {
             if !SDL_Init(flags) {
                 Err(get_error())
             } else {
-                Ok(Rc::new(Self))
+                Ok(Self)
             }
         }
     }

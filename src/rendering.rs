@@ -20,14 +20,14 @@ const DESCRIPTOR_POOL_COUNT: u32 = 4096;
 
 pub struct Context {
     window: sdl::Window,
-    graphics_queue: Rc<Queue>,
     descriptor_pool: vk::DescriptorPool,
     command_pool: vk::CommandPool,
     compiler: shaderc::Compiler,
     allocator: vk_mem::Allocator,
+    graphics_queue: Queue,
     physical_device: vk::PhysicalDevice,
-    device: Rc<Device>,
-    instance: Rc<Instance>,
+    device: Device,
+    instance: Instance,
     entry: ash::Entry,
 }
 
@@ -218,7 +218,7 @@ impl Context {
         self.device.handle()
     }
 
-    pub fn graphics_queue(&self) -> &Rc<Queue> {
+    pub fn graphics_queue(&self) -> &Queue {
         &self.graphics_queue
     }
 
@@ -239,73 +239,26 @@ impl Context {
     }
 }
 
-#[derive(Clone)]
-pub struct LinearRendergraph {
+pub struct Rendergraph {
     context: Rc<Context>,
-    swapchain: Rc<RefCell<Swapchain>>,
-    fence: Rc<Fence>,
-    image_acquired_semaphore: Rc<Semaphore>,
-    render_complete_semaphores: Vec<Rc<Semaphore>>,
     command_buffer: Rc<CommandBuffer>,
-    acquired_image_index: usize,
+    started: bool,
+    ended: bool,
 }
 
-impl Drop for LinearRendergraph {
-    fn drop(&mut self) {
-        unsafe {
-            self.context.device().device_wait_idle().unwrap();
-        }
-    }
-}
-
-impl LinearRendergraph {
-    pub fn new(context: Rc<Context>, swapchain: Rc<RefCell<Swapchain>>) -> Self {
-        let fence = Fence::new(context.clone(), true).unwrap();
-        let image_acquired_semaphore = Semaphore::new(context.clone()).unwrap();
-        let render_complete_semaphores = (0..swapchain.borrow().image_count())
-            .map(|_| Semaphore::new(context.clone()).unwrap())
-            .collect();
-        let command_buffer = CommandBuffer::new(context.clone()).unwrap();
+impl Rendergraph {
+    pub fn new(context: Rc<Context>) -> Self {
+        let command_buffer = Rc::new(CommandBuffer::new(context.clone()).unwrap());
 
         Self {
             context,
-            swapchain,
-            fence,
-            image_acquired_semaphore,
-            render_complete_semaphores,
             command_buffer,
-            acquired_image_index: 0,
-        }
-    }
-
-    pub fn try_acquire_next_swapchain_image(&mut self) -> Result<(), vk::Result> {
-        unsafe {
-            let swapchain_device =
-                khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
-
-            let (acquired_image_index, suboptimal) = swapchain_device
-                .acquire_next_image(
-                    self.swapchain.borrow().handle(),
-                    u64::MAX,
-                    self.image_acquired_semaphore.handle(),
-                    vk::Fence::null(),
-                )
-                .unwrap();
-
-            self.acquired_image_index = acquired_image_index as usize;
-
-            if suboptimal {
-                Err(vk::Result::SUBOPTIMAL_KHR)
-            } else {
-                Ok(())
-            }
+            started: false,
+            ended: false,
         }
     }
 
     pub fn start(&mut self) -> &mut Self {
-        self.fence.wait().unwrap();
-        self.fence.reset().unwrap();
-
         unsafe {
             let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -314,49 +267,26 @@ impl LinearRendergraph {
                 .device()
                 .begin_command_buffer(self.command_buffer.handle(), &command_buffer_begin_info)
                 .unwrap();
-
-            let image_memory_barriers = [general_image_memory_barrier(
-                self.swapchain.borrow().depth_image(),
-                vk::ImageLayout::UNDEFINED,
-                vk::ImageLayout::GENERAL,
-            )];
-
-            let dependency_info =
-                vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
-
-            self.context
-                .device()
-                .cmd_pipeline_barrier2(self.command_buffer.handle(), &dependency_info);
         }
 
+        self.started = true;
         self
     }
 
-    pub fn end(&mut self) -> &mut Self {
+    pub fn end(
+        &mut self,
+        image_acquired_semaphore: &Semaphore,
+        render_complete_semaphore: &Semaphore,
+        fence: &Fence,
+    ) -> &mut Self {
         unsafe {
-            let image_memory_barriers = [general_image_memory_barrier(
-                self.swapchain
-                    .borrow()
-                    .image(self.acquired_image_index)
-                    .unwrap(),
-                vk::ImageLayout::GENERAL,
-                vk::ImageLayout::PRESENT_SRC_KHR,
-            )];
-
-            let dependency_info =
-                vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
-
-            self.context
-                .device()
-                .cmd_pipeline_barrier2(self.command_buffer.handle(), &dependency_info);
-
             self.context
                 .device()
                 .end_command_buffer(self.command_buffer.handle())
                 .unwrap();
 
             let wait_semaphore_infos = [vk::SemaphoreSubmitInfo::default()
-                .semaphore(self.image_acquired_semaphore.handle())
+                .semaphore(image_acquired_semaphore.handle())
                 .stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)];
 
             let submit_infos =
@@ -364,12 +294,7 @@ impl LinearRendergraph {
                     .command_buffer(self.command_buffer.handle())];
 
             let signal_semaphore_infos = [vk::SemaphoreSubmitInfo::default()
-                .semaphore(
-                    self.render_complete_semaphores
-                        .get(self.acquired_image_index)
-                        .unwrap()
-                        .handle(),
-                )
+                .semaphore(render_complete_semaphore.handle())
                 .stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)];
 
             let submit_info = vk::SubmitInfo2::default()
@@ -382,90 +307,63 @@ impl LinearRendergraph {
                 .queue_submit2(
                     self.context.graphics_queue().handle(),
                     &[submit_info],
-                    self.fence.handle(),
+                    fence.handle(),
                 )
                 .unwrap();
         }
 
+        self.started = false;
+        self.ended = true;
         self
     }
 
-    pub fn present(&mut self) -> &mut Self {
-        unsafe {
-            let wait_semaphores = [self
-                .render_complete_semaphores
-                .get(self.acquired_image_index)
-                .unwrap()
-                .handle()];
-
-            let swapchains = [self.swapchain.borrow().handle()];
-
-            let image_indices = [self.acquired_image_index as u32];
-
-            let present_info = vk::PresentInfoKHR::default()
-                .wait_semaphores(&wait_semaphores)
-                .swapchains(&swapchains)
-                .image_indices(&image_indices);
-
-            let swapchain_device =
-                khr::swapchain::Device::new(&self.context.instance(), &self.context.device());
-            swapchain_device
-                .queue_present(self.context.graphics_queue().handle(), &present_info)
-                .unwrap();
+    pub fn ensure_end_called(&mut self) {
+        if !self.ended || self.started {
+            panic!("Rendergraph failed to call end()");
         }
 
-        self
+        self.ended = false;
     }
 
     /// begins a pass that uses attachments
     pub fn with_pass(
         &mut self,
-        attachments: Option<Vec<(&Rc<Image>, &Rc<ImageView>)>>,
+        color_attachments: Vec<&Image>,
+        depth_attachment: &Image,
         pass: impl FnOnce(&mut RendergraphPass),
     ) -> &mut Self {
-        let mut color_attachments = Vec::new();
-        let mut image_memory_barriers = Vec::new();
+        if !self.started {
+            panic!("Rendergraph failed to call start() before a pass was called");
+        }
 
-        if let Some(attachments) = attachments {
-            for (image, view) in attachments {
-                color_attachments.push(
-                    vk::RenderingAttachmentInfo::default()
-                        .image_view(view.handle())
-                        .image_layout(vk::ImageLayout::GENERAL)
-                        .load_op(vk::AttachmentLoadOp::LOAD)
-                        .store_op(vk::AttachmentStoreOp::STORE),
-                );
-
-                image_memory_barriers.push(general_image_memory_barrier(
+        let image_memory_barriers = color_attachments
+            .iter()
+            .chain([&depth_attachment])
+            .map(|image| {
+                general_image_memory_barrier(
                     image,
                     vk::ImageLayout::UNDEFINED,
                     vk::ImageLayout::GENERAL,
-                ));
-            }
-        } else {
-            color_attachments.push(
+                )
+            })
+            .collect::<Vec<vk::ImageMemoryBarrier2>>();
+
+        let color_attachments = color_attachments
+            .iter()
+            .map(|image| {
                 vk::RenderingAttachmentInfo::default()
-                    .image_view(
-                        self.swapchain
-                            .borrow()
-                            .image_view(self.acquired_image_index)
-                            .unwrap()
-                            .handle(),
-                    )
+                    .image_view(image.image_view().handle())
                     .image_layout(vk::ImageLayout::GENERAL)
                     .load_op(vk::AttachmentLoadOp::LOAD)
-                    .store_op(vk::AttachmentStoreOp::STORE),
-            );
+                    .store_op(vk::AttachmentStoreOp::STORE)
+            })
+            .collect::<Vec<vk::RenderingAttachmentInfo>>();
 
-            image_memory_barriers.push(general_image_memory_barrier(
-                self.swapchain
-                    .borrow()
-                    .image(self.acquired_image_index)
-                    .unwrap(),
-                vk::ImageLayout::UNDEFINED,
-                vk::ImageLayout::GENERAL,
-            ));
-        }
+        let depth_attachment = vk::RenderingAttachmentInfo::default()
+            .image_view(depth_attachment.image_view().handle())
+            .image_layout(vk::ImageLayout::GENERAL)
+            .load_op(vk::AttachmentLoadOp::LOAD)
+            .store_op(vk::AttachmentStoreOp::STORE);
 
         let dependency_info =
             vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
@@ -475,12 +373,6 @@ impl LinearRendergraph {
                 .device()
                 .cmd_pipeline_barrier2(self.command_buffer.handle(), &dependency_info);
         }
-
-        let depth_attachment = vk::RenderingAttachmentInfo::default()
-            .image_view(self.swapchain.borrow().depth_image_view().handle())
-            .image_layout(vk::ImageLayout::GENERAL)
-            .load_op(vk::AttachmentLoadOp::LOAD)
-            .store_op(vk::AttachmentStoreOp::STORE);
 
         let (window_width, window_height) = self.context.window().pixel_size().unwrap();
 
@@ -498,13 +390,13 @@ impl LinearRendergraph {
 
         unsafe {
             self.context
-                .device()
+                .device
+                .handle()
                 .cmd_begin_rendering(self.command_buffer.handle(), &rendering_info);
         }
 
         pass(&mut RendergraphPass::new(
             self.context.clone(),
-            self.swapchain.clone(),
             self.command_buffer.clone(),
         ));
 
@@ -513,11 +405,10 @@ impl LinearRendergraph {
                 .device()
                 .cmd_end_rendering(self.command_buffer.handle());
 
-            let mut memory_barriers = Vec::new();
-
-            for _ in image_memory_barriers {
-                memory_barriers.push(general_memory_barrier());
-            }
+            let memory_barriers = image_memory_barriers
+                .iter()
+                .map(|_| general_memory_barrier())
+                .collect::<Vec<vk::MemoryBarrier2>>();
 
             let dependency_info = vk::DependencyInfo::default().memory_barriers(&memory_barriers);
 
@@ -525,6 +416,7 @@ impl LinearRendergraph {
                 .device()
                 .cmd_pipeline_barrier2(self.command_buffer.handle(), &dependency_info);
         }
+
         self
     }
 }
@@ -535,21 +427,15 @@ impl LinearRendergraph {
 
 pub struct RendergraphPass {
     context: Rc<Context>,
-    swapchain: Rc<RefCell<Swapchain>>,
     command_buffer: Rc<CommandBuffer>,
     current_viewport: vk::Viewport,
     current_graphics_pipeline: Option<Rc<GraphicsPipeline>>,
 }
 
 impl RendergraphPass {
-    pub fn new(
-        context: Rc<Context>,
-        swapchain: Rc<RefCell<Swapchain>>,
-        command_buffer: Rc<CommandBuffer>,
-    ) -> Self {
+    pub fn new(context: Rc<Context>, command_buffer: Rc<CommandBuffer>) -> Self {
         Self {
             context,
-            swapchain,
             command_buffer,
             current_viewport: vk::Viewport::default(),
             current_graphics_pipeline: None,
@@ -685,7 +571,8 @@ impl RendergraphPass {
 
     pub fn transfer_image_layout(
         &mut self,
-        image: &Rc<Image>,
+        image: &Image,
+        old_layout: vk::ImageLayout,
         new_layout: vk::ImageLayout,
     ) -> &mut Self {
         unsafe {
@@ -701,11 +588,8 @@ impl RendergraphPass {
                 .begin_command_buffer(command_buffer.handle(), &command_buffer_begin_info)
                 .unwrap();
 
-            let image_memory_barriers = [general_image_memory_barrier(
-                image,
-                vk::ImageLayout::UNDEFINED,
-                new_layout,
-            )];
+            let image_memory_barriers =
+                [general_image_memory_barrier(image, old_layout, new_layout)];
 
             let dependency_info =
                 vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
@@ -837,7 +721,7 @@ pub struct AtlasRect {
 }
 
 pub struct TaggedTextureAtlas {
-    image: Rc<Image>,
+    image: Image,
     rects: HashMap<String, AtlasRect>,
 }
 
@@ -891,7 +775,7 @@ impl TaggedTextureAtlas {
 }
 
 fn general_image_memory_barrier<'a>(
-    image: &Rc<Image>,
+    image: &Image,
     old_layout: vk::ImageLayout,
     new_layout: vk::ImageLayout,
 ) -> vk::ImageMemoryBarrier2<'a> {

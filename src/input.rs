@@ -138,19 +138,15 @@ pub struct InputState {
     key_states: HashMap<sdl::Keycode, KeyState>,
     mouse_button_states: HashMap<sdl::MouseButton, MouseButtonState>,
     mouse_motion_state: MouseMotionState,
-    sdl_context: Rc<sdl::Context>,
-    window: Rc<sdl::Window>,
 }
 
 impl InputState {
-    pub fn new(sdl_context: Rc<sdl::Context>, window: Rc<sdl::Window>) -> Self {
+    pub fn new() -> Self {
         Self {
             actions: HashMap::new(),
             key_states: HashMap::new(),
             mouse_button_states: HashMap::new(),
             mouse_motion_state: MouseMotionState::new(),
-            sdl_context,
-            window,
         }
     }
 
