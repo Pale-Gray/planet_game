@@ -12,9 +12,13 @@ use crate::{
         Context, Rendergraph,
         vulkan::{Fence, Semaphore, Swapchain},
     },
-    scene::SceneState,
+    scene::{
+        SceneCreationState, SceneRenderState, SceneState, SceneTickUpdateState, SceneUpdateState,
+    },
     sdl::{self},
 };
+
+pub struct SharedState {}
 
 pub struct PlanetGame {
     window: sdl::Window,
@@ -55,7 +59,10 @@ impl PlanetGame {
         let swapchain = Swapchain::new(graphics_context.clone()).unwrap();
         let input_state = InputState::new();
         let mut scene_state = SceneState::new();
-        scene_state.change_scene::<MainScene>(&graphics_context);
+        scene_state.change_scene::<MainScene>(SceneCreationState {
+            context: &graphics_context,
+            swapchain: &swapchain,
+        });
         let rendergraph = Rendergraph::new(graphics_context.clone());
         let fence = Fence::new(graphics_context.clone(), true).unwrap();
         let image_acquired_semaphore = Semaphore::new(graphics_context.clone()).unwrap();
@@ -185,19 +192,21 @@ impl PlanetGame {
                 elapsed_time -= TICK_DELTA_TIME;
 
                 // call tick update on scene
-                self.scene_state.tick_update_scene(
-                    &self.input_state,
-                    self.window.pixel_size().unwrap().into(),
-                    TICK_DELTA_TIME,
-                );
+                self.scene_state.tick_update_scene(SceneTickUpdateState {
+                    input_state: &self.input_state,
+                    window_size: self.window.pixel_size().unwrap(),
+                    delta_time: TICK_DELTA_TIME,
+                });
             }
 
             // call update on scene
-            self.scene_state.update_scene(
-                &self.input_state,
-                self.window.pixel_size().unwrap().into(),
+            self.scene_state.update_scene(SceneUpdateState {
+                input_state: &self.input_state,
+                sdl_context: &self.sdl_context,
+                window: &self.window,
+                window_size: self.window.pixel_size().unwrap(),
                 delta_time,
-            );
+            });
 
             // render a frame
             self.render_loop(delta_time);
@@ -217,23 +226,32 @@ impl PlanetGame {
                 .swapchain
                 .acquire_next_image(Some(&self.image_acquired_semaphore))
             {
-                Ok((swapchain_image, image_index)) => {
-                    self.scene_state.render_scene_frame(
-                        &mut self.rendergraph,
-                        &self.fence,
+                Ok((swapchain_depth_image, swapchain_image, image_index)) => {
+                    self.rendergraph.start();
+
+                    self.scene_state.render_scene_frame(SceneRenderState {
+                        rendergraph: &mut self.rendergraph,
+                        swapchain_image,
+                        swapchain_depth_image,
+                        window: &self.window,
+                        window_size: self.window.pixel_size().unwrap(),
+                        delta_time,
+                    });
+
+                    swapchain_image.transfer_layout(
+                        self.rendergraph.command_buffer(),
+                        swapchain_image.current_layout(),
+                        vk::ImageLayout::PRESENT_SRC_KHR,
+                    );
+
+                    self.rendergraph.end(
                         &self.image_acquired_semaphore,
                         self.render_complete_semaphores
                             .get(image_index as usize)
                             .unwrap(),
-                        swapchain_image,
-                        self.swapchain.depth_image(),
-                        self.window.pixel_size().unwrap().into(),
-                        delta_time,
+                        &self.fence,
                     );
 
-                    self.rendergraph.ensure_end_called();
-
-                    self.swapchain.transfer_image_layout_to_present(image_index);
                     match self.swapchain.present(
                         image_index,
                         vec![

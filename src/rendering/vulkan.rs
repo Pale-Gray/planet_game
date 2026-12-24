@@ -213,9 +213,9 @@ impl Swapchain {
     }
 
     pub fn acquire_next_image(
-        &self,
+        &mut self,
         signal_semaphore: Option<&Semaphore>,
-    ) -> Result<(&Image, u32), vk::Result> {
+    ) -> Result<(&mut Image, &mut Image, u32), vk::Result> {
         let fence = Fence::new(self.context.clone(), false).unwrap();
 
         unsafe {
@@ -240,65 +240,15 @@ impl Swapchain {
                     if suboptimal {
                         Err(vk::Result::SUBOPTIMAL_KHR)
                     } else {
-                        Ok((self.swapchain_images.get(index as usize).unwrap(), index))
+                        Ok((
+                            &mut self.depth_image,
+                            self.swapchain_images.get_mut(index as usize).unwrap(),
+                            index,
+                        ))
                     }
                 }
                 Err(error) => Err(error),
             }
-        }
-    }
-
-    pub fn transfer_image_layout_to_present(&self, image_index: u32) {
-        unsafe {
-            let fence = Fence::new(self.context.clone(), false).unwrap();
-
-            let command_buffer = CommandBuffer::new(self.context.clone()).unwrap();
-
-            let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
-                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-
-            self.context
-                .device()
-                .begin_command_buffer(command_buffer.handle(), &command_buffer_begin_info)
-                .unwrap();
-
-            let image_memory_barriers = [general_image_memory_barrier(
-                self.swapchain_images.get(image_index as usize).unwrap(),
-                vk::ImageLayout::GENERAL,
-                vk::ImageLayout::PRESENT_SRC_KHR,
-            )];
-
-            let dependency_info =
-                vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
-
-            self.context
-                .device()
-                .cmd_pipeline_barrier2(command_buffer.handle(), &dependency_info);
-
-            self.context
-                .device()
-                .end_command_buffer(command_buffer.handle())
-                .unwrap();
-
-            let command_buffer_submit_infos =
-                [vk::CommandBufferSubmitInfo::default().command_buffer(command_buffer.handle())];
-
-            let submit_infos =
-                [vk::SubmitInfo2::default().command_buffer_infos(&command_buffer_submit_infos)];
-
-            self.context
-                .device()
-                .queue_submit2(
-                    self.context.graphics_queue().handle(),
-                    &submit_infos,
-                    fence.handle(),
-                )
-                .unwrap();
-
-            self.context
-                .device()
-                .wait_for_fences(&[fence.handle()], true, u64::MAX)
-                .unwrap();
         }
     }
 
@@ -345,32 +295,28 @@ impl Swapchain {
         self.swapchain_images.len()
     }
 
-    pub fn image(&self, index: usize) -> Option<&Image> {
-        self.swapchain_images.get(index)
+    pub fn depth_image(&mut self) -> &mut Image {
+        &mut self.depth_image
+    }
+
+    pub fn depth_format(&self) -> vk::Format {
+        self.depth_image.format
     }
 
     pub fn image_format(&self) -> vk::Format {
         self.swapchain_image_format
     }
-
-    pub fn depth_format(&self) -> vk::Format {
-        self.depth_image.format()
-    }
-
-    pub fn depth_image(&self) -> &Image {
-        &self.depth_image
-    }
 }
 
 pub struct Image {
-    context: Option<Rc<Context>>,
+    context: Rc<Context>,
     allocation: Option<vk_mem::Allocation>,
     handle: vk::Image,
     format: vk::Format,
-    usage: vk::ImageUsageFlags,
     mip_levels: u32,
     layer_count: u32,
     image_view: ImageView,
+    current_layout: vk::ImageLayout,
 }
 
 impl Drop for Image {
@@ -379,10 +325,8 @@ impl Drop for Image {
         println!("dropping image");
 
         unsafe {
-            if let Some(context) = &self.context
-                && let Some(mut allocation) = self.allocation
-            {
-                context
+            if let Some(mut allocation) = self.allocation {
+                self.context
                     .allocator()
                     .destroy_image(self.handle, &mut allocation);
             }
@@ -426,14 +370,14 @@ impl Image {
             let image_view = ImageView::from_parts(context.clone(), format, 1, 1, handle)?;
 
             Ok(Self {
-                context: Some(context.clone()),
+                context,
                 allocation: Some(allocation),
                 handle,
                 format,
-                usage,
                 mip_levels: 1,
                 layer_count: 1,
                 image_view,
+                current_layout: vk::ImageLayout::UNDEFINED,
             })
         }
     }
@@ -450,7 +394,7 @@ impl Image {
 
         let (width, height) = (image_data.width(), image_data.height());
 
-        let image = Self::new(context.clone(), format, width, height).unwrap();
+        let mut image = Self::new(context.clone(), format, width, height).unwrap();
 
         let command_buffer = CommandBuffer::new(context.clone()).unwrap();
 
@@ -527,6 +471,8 @@ impl Image {
                 .unwrap();
         }
 
+        image.current_layout = vk::ImageLayout::GENERAL;
+
         Ok(image)
     }
 
@@ -534,18 +480,39 @@ impl Image {
         let image_view = ImageView::from_parts(context.clone(), format, 1, 1, handle).unwrap();
 
         Self {
-            context: None,
+            context,
             allocation: None,
             handle,
             format,
-            usage: image_usage_from_format(format)
-                | vk::ImageUsageFlags::TRANSFER_SRC
-                | vk::ImageUsageFlags::TRANSFER_DST
-                | vk::ImageUsageFlags::SAMPLED,
             mip_levels: 1,
             layer_count: 1,
             image_view,
+            current_layout: vk::ImageLayout::UNDEFINED,
         }
+    }
+
+    pub fn transfer_layout(
+        &mut self,
+        command_buffer: &CommandBuffer,
+        old_layout: vk::ImageLayout,
+        new_layout: vk::ImageLayout,
+    ) {
+        let image_memory_barrier = general_image_memory_barrier(self, old_layout, new_layout);
+
+        let dependency_info = vk::DependencyInfo::default()
+            .image_memory_barriers(std::slice::from_ref(&image_memory_barrier));
+
+        unsafe {
+            self.context
+                .device()
+                .cmd_pipeline_barrier2(command_buffer.handle(), &dependency_info);
+        }
+
+        self.current_layout = new_layout;
+    }
+
+    pub fn current_layout(&self) -> vk::ImageLayout {
+        self.current_layout
     }
 
     pub fn handle(&self) -> vk::Image {
@@ -558,10 +525,6 @@ impl Image {
 
     pub fn format(&self) -> vk::Format {
         self.format
-    }
-
-    pub fn usage(&self) -> vk::ImageUsageFlags {
-        self.usage
     }
 
     pub fn mip_levels(&self) -> u32 {
@@ -1077,7 +1040,7 @@ pub struct GraphicsPipelineBuilder {
     context: Rc<Context>,
     push_constant_ranges: Vec<vk::PushConstantRange>,
     descriptor_set_layouts: Vec<vk::DescriptorSetLayout>,
-    shader_modules: Vec<Rc<ShaderModule>>,
+    shader_modules: Vec<ShaderModule>,
     dynamic_states: Vec<vk::DynamicState>,
     viewport_count: Option<u32>,
     scissor_count: Option<u32>,
@@ -1130,7 +1093,7 @@ impl GraphicsPipelineBuilder {
         self
     }
 
-    pub fn with_shader_modules(&mut self, shader_modules: Vec<Rc<ShaderModule>>) -> &mut Self {
+    pub fn with_shader_modules(&mut self, shader_modules: Vec<ShaderModule>) -> &mut Self {
         self.shader_modules = shader_modules;
 
         self

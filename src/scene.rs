@@ -6,27 +6,46 @@ use crate::{
     input::InputState,
     rendering::{
         Context, Rendergraph,
-        vulkan::{Fence, Image, Semaphore},
+        vulkan::{Fence, Image, Semaphore, Swapchain},
     },
+    sdl,
 };
 
+pub struct SceneCreationState<'a> {
+    pub context: &'a Rc<Context>,
+    pub swapchain: &'a Swapchain,
+}
+
+pub struct SceneTickUpdateState<'a> {
+    pub input_state: &'a InputState,
+    pub window_size: (i32, i32),
+    pub delta_time: f64,
+}
+
+pub struct SceneUpdateState<'a> {
+    pub input_state: &'a InputState,
+    pub sdl_context: &'a sdl::Context,
+    pub window: &'a sdl::Window,
+    pub window_size: (i32, i32),
+    pub delta_time: f64,
+}
+
+pub struct SceneRenderState<'a> {
+    pub rendergraph: &'a mut Rendergraph,
+    pub swapchain_image: &'a mut Image,
+    pub swapchain_depth_image: &'a mut Image,
+    pub window: &'a sdl::Window,
+    pub window_size: (i32, i32),
+    pub delta_time: f64,
+}
+
 pub trait Scene {
-    fn new(context: &Rc<Context>) -> Self
+    fn new(creation_state: SceneCreationState) -> Self
     where
         Self: Sized;
-    fn tick_update(&mut self, input_state: &InputState, window_size: IVec2, delta_time: f64);
-    fn update(&mut self, input_state: &InputState, window_size: IVec2, delta_time: f64);
-    fn render_frame(
-        &mut self,
-        rendergraph: &mut Rendergraph,
-        swapchain_fence: &Fence,
-        swapchain_image_acquired_semaphore: &Semaphore,
-        swapchain_render_complete_semaphore: &Semaphore,
-        swapchain_image: &Image,
-        swapchain_depth_image: &Image,
-        window_size: IVec2,
-        delta_time: f64,
-    );
+    fn tick_update(&mut self, tick_update_state: SceneTickUpdateState);
+    fn update(&mut self, update_state: SceneUpdateState);
+    fn render_frame(&mut self, render_state: SceneRenderState);
 }
 
 pub struct SceneState {
@@ -40,49 +59,25 @@ impl SceneState {
         }
     }
 
-    pub fn change_scene<S: Scene + 'static>(&mut self, context: &Rc<Context>) {
-        self.current_scene = Some(Box::new(S::new(context)));
+    pub fn change_scene<S: Scene + 'static>(&mut self, creation_state: SceneCreationState) {
+        self.current_scene = Some(Box::new(S::new(creation_state)));
     }
 
-    pub fn tick_update_scene(
-        &mut self,
-        input_state: &InputState,
-        window_size: IVec2,
-        delta_time: f64,
-    ) {
+    pub fn tick_update_scene(&mut self, tick_update_state: SceneTickUpdateState) {
         if let Some(scene) = self.current_scene.as_mut() {
-            scene.tick_update(input_state, window_size, delta_time);
+            scene.tick_update(tick_update_state);
         }
     }
 
-    pub fn update_scene(&mut self, input_state: &InputState, window_size: IVec2, delta_time: f64) {
+    pub fn update_scene(&mut self, update_state: SceneUpdateState) {
         if let Some(scene) = self.current_scene.as_mut() {
-            scene.update(input_state, window_size, delta_time);
+            scene.update(update_state);
         }
     }
 
-    pub fn render_scene_frame(
-        &mut self,
-        rendergraph: &mut Rendergraph,
-        swapchain_fence: &Fence,
-        swapchain_image_acquired_semaphore: &Semaphore,
-        swapchain_render_complete_semaphore: &Semaphore,
-        swapchain_image: &Image,
-        swapchain_depth_image: &Image,
-        window_size: IVec2,
-        delta_time: f64,
-    ) {
+    pub fn render_scene_frame(&mut self, render_state: SceneRenderState) {
         if let Some(scene) = self.current_scene.as_mut() {
-            scene.render_frame(
-                rendergraph,
-                swapchain_fence,
-                swapchain_image_acquired_semaphore,
-                swapchain_render_complete_semaphore,
-                swapchain_image,
-                swapchain_depth_image,
-                window_size,
-                delta_time,
-            );
+            scene.render_frame(render_state);
         }
     }
 }

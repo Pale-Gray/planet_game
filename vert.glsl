@@ -7,7 +7,6 @@ struct Rect {
     vec3 position;
     vec3 tangent;
     vec3 bitangent;
-    vec2 size;
 };
 
 layout (buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Rects {
@@ -38,7 +37,7 @@ vec3 emit_vertex_from_rect(Rect rect) {
     int vertex_index = int(gl_VertexIndex % 6);
     vec2 size_multiplier = size_multipliers[vertex_index];
     
-    return vec3(rect.position + (rect.tangent * (rect.size.y * size_multiplier.y)) + (rect.bitangent * (rect.size.x * size_multiplier.x)));
+    return vec3(rect.position + (normalize(rect.tangent) * (length(rect.tangent) * size_multiplier.y)) + (normalize(rect.bitangent) * (length(rect.tangent) * size_multiplier.x)));
 }
 
 mat3 world_to_lh = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));

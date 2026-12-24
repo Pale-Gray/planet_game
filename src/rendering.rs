@@ -259,6 +259,13 @@ impl Rendergraph {
     }
 
     pub fn start(&mut self) -> &mut Self {
+        if self.started {
+            panic!("Rendergraph is already started")
+        }
+
+        self.started = true;
+        self.ended = false;
+
         unsafe {
             let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -269,7 +276,6 @@ impl Rendergraph {
                 .unwrap();
         }
 
-        self.started = true;
         self
     }
 
@@ -279,6 +285,13 @@ impl Rendergraph {
         render_complete_semaphore: &Semaphore,
         fence: &Fence,
     ) -> &mut Self {
+        if self.ended {
+            panic!("Rendergraph is already ended");
+        }
+
+        self.started = false;
+        self.ended = true;
+
         unsafe {
             self.context
                 .device()
@@ -312,43 +325,19 @@ impl Rendergraph {
                 .unwrap();
         }
 
-        self.started = false;
-        self.ended = true;
         self
-    }
-
-    pub fn ensure_end_called(&mut self) {
-        if !self.ended || self.started {
-            panic!("Rendergraph failed to call end()");
-        }
-
-        self.ended = false;
     }
 
     /// begins a pass that uses attachments
     pub fn with_pass(
         &mut self,
-        color_attachments: Vec<&Image>,
-        depth_attachment: &Image,
+        color_attachments: Vec<&mut Image>,
+        depth_attachment: &mut Image,
         pass: impl FnOnce(&mut RendergraphPass),
     ) -> &mut Self {
-        if !self.started {
-            panic!("Rendergraph failed to call start() before a pass was called");
-        }
+        let num_attachments = color_attachments.len() + 1;
 
-        let image_memory_barriers = color_attachments
-            .iter()
-            .chain([&depth_attachment])
-            .map(|image| {
-                general_image_memory_barrier(
-                    image,
-                    vk::ImageLayout::UNDEFINED,
-                    vk::ImageLayout::GENERAL,
-                )
-            })
-            .collect::<Vec<vk::ImageMemoryBarrier2>>();
-
-        let color_attachments = color_attachments
+        let color_attachment_infos = color_attachments
             .iter()
             .map(|image| {
                 vk::RenderingAttachmentInfo::default()
@@ -359,20 +348,25 @@ impl Rendergraph {
             })
             .collect::<Vec<vk::RenderingAttachmentInfo>>();
 
-        let depth_attachment = vk::RenderingAttachmentInfo::default()
+        let depth_attachment_info = vk::RenderingAttachmentInfo::default()
             .image_view(depth_attachment.image_view().handle())
             .image_layout(vk::ImageLayout::GENERAL)
             .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE);
 
-        let dependency_info =
-            vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
-
-        unsafe {
-            self.context
-                .device()
-                .cmd_pipeline_barrier2(self.command_buffer.handle(), &dependency_info);
+        for color_attachment in color_attachments {
+            color_attachment.transfer_layout(
+                &self.command_buffer,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::GENERAL,
+            );
         }
+
+        depth_attachment.transfer_layout(
+            &self.command_buffer,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+        );
 
         let (window_width, window_height) = self.context.window().pixel_size().unwrap();
 
@@ -385,8 +379,8 @@ impl Rendergraph {
                 ),
             )
             .layer_count(1)
-            .color_attachments(&color_attachments)
-            .depth_attachment(&depth_attachment);
+            .color_attachments(&color_attachment_infos)
+            .depth_attachment(&depth_attachment_info);
 
         unsafe {
             self.context
@@ -405,8 +399,7 @@ impl Rendergraph {
                 .device()
                 .cmd_end_rendering(self.command_buffer.handle());
 
-            let memory_barriers = image_memory_barriers
-                .iter()
+            let memory_barriers = (0..num_attachments)
                 .map(|_| general_memory_barrier())
                 .collect::<Vec<vk::MemoryBarrier2>>();
 
@@ -419,6 +412,10 @@ impl Rendergraph {
 
         self
     }
+
+    pub fn command_buffer(&self) -> &CommandBuffer {
+        &self.command_buffer
+    }
 }
 
 // =-------------------------=
@@ -429,7 +426,6 @@ pub struct RendergraphPass {
     context: Rc<Context>,
     command_buffer: Rc<CommandBuffer>,
     current_viewport: vk::Viewport,
-    current_graphics_pipeline: Option<Rc<GraphicsPipeline>>,
 }
 
 impl RendergraphPass {
@@ -438,7 +434,6 @@ impl RendergraphPass {
             context,
             command_buffer,
             current_viewport: vk::Viewport::default(),
-            current_graphics_pipeline: None,
         }
     }
 
@@ -569,67 +564,7 @@ impl RendergraphPass {
         self
     }
 
-    pub fn transfer_image_layout(
-        &mut self,
-        image: &Image,
-        old_layout: vk::ImageLayout,
-        new_layout: vk::ImageLayout,
-    ) -> &mut Self {
-        unsafe {
-            let fence = Fence::new(self.context.clone(), false).unwrap();
-
-            let command_buffer = CommandBuffer::new(self.context.clone()).unwrap();
-
-            let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
-                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-
-            self.context
-                .device()
-                .begin_command_buffer(command_buffer.handle(), &command_buffer_begin_info)
-                .unwrap();
-
-            let image_memory_barriers =
-                [general_image_memory_barrier(image, old_layout, new_layout)];
-
-            let dependency_info =
-                vk::DependencyInfo::default().image_memory_barriers(&image_memory_barriers);
-
-            self.context
-                .device()
-                .cmd_pipeline_barrier2(command_buffer.handle(), &dependency_info);
-
-            self.context
-                .device()
-                .end_command_buffer(command_buffer.handle())
-                .unwrap();
-
-            let command_buffer_submit_infos =
-                [vk::CommandBufferSubmitInfo::default().command_buffer(command_buffer.handle())];
-
-            let submit_infos =
-                [vk::SubmitInfo2::default().command_buffer_infos(&command_buffer_submit_infos)];
-
-            self.context
-                .device()
-                .queue_submit2(
-                    self.context.graphics_queue().handle(),
-                    &submit_infos,
-                    fence.handle(),
-                )
-                .unwrap();
-            self.context
-                .device()
-                .wait_for_fences(&[fence.handle()], true, u64::MAX)
-                .unwrap();
-        }
-
-        self
-    }
-
-    pub fn bind_graphics_pipeline(
-        &mut self,
-        graphics_pipeline: &Rc<GraphicsPipeline>,
-    ) -> &mut Self {
+    pub fn bind_graphics_pipeline(&mut self, graphics_pipeline: &GraphicsPipeline) -> &mut Self {
         unsafe {
             self.context.device().cmd_bind_pipeline(
                 self.command_buffer.handle(),
@@ -638,24 +573,19 @@ impl RendergraphPass {
             );
         }
 
-        self.current_graphics_pipeline = Some(graphics_pipeline.clone());
-
         self
     }
 
     pub fn bind_image_descriptor_set(
         &mut self,
         descriptor_set: &Rc<ImageDescriptorSet>,
+        graphics_pipeline: &GraphicsPipeline,
     ) -> &mut Self {
         unsafe {
             self.context.device().cmd_bind_descriptor_sets(
                 self.command_buffer.handle(),
                 vk::PipelineBindPoint::GRAPHICS,
-                *self
-                    .current_graphics_pipeline
-                    .as_ref()
-                    .expect("Pass currently has no bound graphics pipeline")
-                    .layout(),
+                *graphics_pipeline.layout(),
                 0,
                 &[descriptor_set.handle()],
                 &[],
@@ -694,17 +624,17 @@ impl RendergraphPass {
         self
     }
 
-    pub fn push_constants<T>(&mut self, values: &[T]) -> &mut Self {
+    pub fn push_constants<T>(
+        &mut self,
+        graphics_pipeline: &GraphicsPipeline,
+        values: &[T],
+    ) -> &mut Self {
         unsafe {
             let values = values.as_ptr().cast::<u8>().cast_slice(size_of_val(values));
 
             self.context.device().cmd_push_constants(
                 self.command_buffer.handle(),
-                *self
-                    .current_graphics_pipeline
-                    .as_ref()
-                    .expect("Pass currently has no bound graphics pipeline")
-                    .layout(),
+                *graphics_pipeline.layout(),
                 vk::ShaderStageFlags::VERTEX,
                 0,
                 &*values,

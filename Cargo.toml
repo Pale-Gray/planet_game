@@ -12,6 +12,7 @@ glam = "0.34.3"
 sdl3-sys = { version = "0.7.4", features = ["use-ash-v0-38", "debug-impls", "display-impls"] }
 image = "0.25.10"
 toml = "1.2.3"
+color = "0.3.3"
 
 [profile.dev]
 debug-assertions = false
