@@ -1,4 +1,4 @@
-use crate::rendering::{Context, general_image_memory_barrier};
+use crate::rendering::Context;
 use ash::{khr, vk};
 use image::ImageReader;
 use std::collections::HashMap;
@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::Read;
 use std::marker::PhantomData;
 use std::path::PathBuf;
+use std::range::RangeInclusive;
 use std::rc::Rc;
 use vk_mem::Alloc;
 
@@ -316,7 +317,6 @@ pub struct Image {
     mip_levels: u32,
     layer_count: u32,
     image_view: ImageView,
-    current_layout: vk::ImageLayout,
 }
 
 impl Drop for Image {
@@ -377,7 +377,6 @@ impl Image {
                 mip_levels: 1,
                 layer_count: 1,
                 image_view,
-                current_layout: vk::ImageLayout::UNDEFINED,
             })
         }
     }
@@ -471,8 +470,6 @@ impl Image {
                 .unwrap();
         }
 
-        image.current_layout = vk::ImageLayout::GENERAL;
-
         Ok(image)
     }
 
@@ -487,12 +484,11 @@ impl Image {
             mip_levels: 1,
             layer_count: 1,
             image_view,
-            current_layout: vk::ImageLayout::UNDEFINED,
         }
     }
 
     pub fn transfer_layout(
-        &mut self,
+        &self,
         command_buffer: &CommandBuffer,
         old_layout: vk::ImageLayout,
         new_layout: vk::ImageLayout,
@@ -507,12 +503,6 @@ impl Image {
                 .device()
                 .cmd_pipeline_barrier2(command_buffer.handle(), &dependency_info);
         }
-
-        self.current_layout = new_layout;
-    }
-
-    pub fn current_layout(&self) -> vk::ImageLayout {
-        self.current_layout
     }
 
     pub fn handle(&self) -> vk::Image {
@@ -533,16 +523,6 @@ impl Image {
 
     pub fn layer_count(&self) -> u32 {
         self.layer_count
-    }
-}
-
-fn image_usage_from_format(format: vk::Format) -> vk::ImageUsageFlags {
-    match format {
-        vk::Format::D32_SFLOAT
-        | vk::Format::D16_UNORM
-        | vk::Format::D32_SFLOAT_S8_UINT
-        | vk::Format::D16_UNORM_S8_UINT => vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
-        _ => vk::ImageUsageFlags::COLOR_ATTACHMENT,
     }
 }
 
@@ -1603,7 +1583,8 @@ impl<T> Buffer<T> {
         let data_size = size_of_val(data);
         let data_offset = size_of::<T>() * element_offset;
 
-        if data_offset + data_size > self.buffer_size {
+        if data_offset + data_size < self.buffer_size {
+            println!("[warn] update(): offset and size exceeds the buffer size");
             return;
         }
 
@@ -1644,6 +1625,7 @@ impl<T> Buffer<T> {
                     fence.handle(),
                 )
                 .unwrap();
+
             self.context
                 .device()
                 .wait_for_fences(&[fence.handle()], true, u64::MAX)
@@ -1651,12 +1633,24 @@ impl<T> Buffer<T> {
         }
     }
 
+    pub fn handle(&self) -> vk::Buffer {
+        self.handle
+    }
+
     pub fn element_count(&self) -> usize {
         self.element_count
     }
 
+    pub fn size(&self) -> usize {
+        self.buffer_size
+    }
+
     pub fn device_address(&self) -> vk::DeviceAddress {
         self.device_address
+    }
+
+    pub fn buffer_range(&self) -> std::ops::RangeInclusive<u64> {
+        self.device_address..=(self.device_address + self.buffer_size as u64)
     }
 }
 
@@ -1728,7 +1722,17 @@ impl Device {
     }
 }
 
-fn aspect_mask_from_format(format: vk::Format) -> vk::ImageAspectFlags {
+pub fn image_usage_from_format(format: vk::Format) -> vk::ImageUsageFlags {
+    match format {
+        vk::Format::D32_SFLOAT
+        | vk::Format::D16_UNORM
+        | vk::Format::D32_SFLOAT_S8_UINT
+        | vk::Format::D16_UNORM_S8_UINT => vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+        _ => vk::ImageUsageFlags::COLOR_ATTACHMENT,
+    }
+}
+
+pub fn aspect_mask_from_format(format: vk::Format) -> vk::ImageAspectFlags {
     match format {
         vk::Format::D32_SFLOAT_S8_UINT | vk::Format::D16_UNORM_S8_UINT => {
             vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
@@ -1737,4 +1741,51 @@ fn aspect_mask_from_format(format: vk::Format) -> vk::ImageAspectFlags {
         vk::Format::S8_UINT => vk::ImageAspectFlags::STENCIL,
         _ => vk::ImageAspectFlags::COLOR,
     }
+}
+
+pub fn general_memory_barrier<'a>() -> vk::MemoryBarrier2<'a> {
+    vk::MemoryBarrier2::default()
+        .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+        .src_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+        .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+        .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+}
+
+pub fn general_image_memory_barrier<'a>(
+    image: &Image,
+    old_layout: vk::ImageLayout,
+    new_layout: vk::ImageLayout,
+) -> vk::ImageMemoryBarrier2<'a> {
+    vk::ImageMemoryBarrier2::default()
+        .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+        .src_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+        .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+        .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+        .image(image.handle)
+        .old_layout(old_layout)
+        .new_layout(new_layout)
+        .subresource_range(
+            vk::ImageSubresourceRange::default()
+                .level_count(image.mip_levels)
+                .layer_count(image.layer_count)
+                .aspect_mask(aspect_mask_from_format(image.format)),
+        )
+}
+
+pub fn general_buffer_memory_barrier<'a, T>(
+    buffer: &Buffer<T>,
+    queue_family_index: u32,
+    offset: usize,
+    size: usize,
+) -> vk::BufferMemoryBarrier2<'a> {
+    vk::BufferMemoryBarrier2::default()
+        .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+        .src_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+        .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+        .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
+        .buffer(buffer.handle)
+        .src_queue_family_index(queue_family_index)
+        .dst_queue_family_index(queue_family_index)
+        .offset(offset as u64)
+        .size(size as u64)
 }

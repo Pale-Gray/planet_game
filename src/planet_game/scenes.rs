@@ -1,9 +1,15 @@
-use std::{collections::HashMap, fmt::Display};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{BufWriter, Write},
+    path::PathBuf,
+};
 
 use ash::vk;
-use glam::{IVec3, Mat3, Mat4, Vec3, camera};
+use glam::{IVec3, Mat4, Vec3, camera};
 
 use crate::{
+    planet_game::positioning::{ChunkPosition, GlobalPosition, LocalPosition},
     rendering::vulkan::{Buffer, GraphicsPipeline, ShaderModule},
     scene::{Scene, SceneCreationState, SceneRenderState, SceneTickUpdateState, SceneUpdateState},
     sdl,
@@ -11,151 +17,6 @@ use crate::{
 
 const CHUNK_SIZE: usize = 16;
 const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
-
-#[derive(Clone, Copy)]
-struct LocalPosition {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-}
-
-impl Display for LocalPosition {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "({}, {}, {})", self.x, self.y, self.z)
-    }
-}
-
-impl From<GlobalPosition> for LocalPosition {
-    fn from(value: GlobalPosition) -> Self {
-        Self {
-            x: value.x & (CHUNK_SIZE - 1) as i32,
-            y: value.y & (CHUNK_SIZE - 1) as i32,
-            z: value.z & (CHUNK_SIZE - 1) as i32,
-        }
-    }
-}
-
-impl From<IVec3> for LocalPosition {
-    fn from(value: IVec3) -> Self {
-        Self {
-            x: value.x & (CHUNK_SIZE - 1) as i32,
-            y: value.y & (CHUNK_SIZE - 1) as i32,
-            z: value.z & (CHUNK_SIZE - 1) as i32,
-        }
-    }
-}
-
-impl LocalPosition {
-    pub fn new(x: i32, y: i32, z: i32) -> Self {
-        Self {
-            x: x & (CHUNK_SIZE - 1) as i32,
-            y: y & (CHUNK_SIZE - 1) as i32,
-            z: z & (CHUNK_SIZE - 1) as i32,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct GlobalPosition {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-}
-
-impl Display for GlobalPosition {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "({}, {}, {})", self.x, self.y, self.z)
-    }
-}
-
-impl From<IVec3> for GlobalPosition {
-    fn from(value: IVec3) -> Self {
-        Self {
-            x: value.x,
-            y: value.y,
-            z: value.z,
-        }
-    }
-}
-
-impl From<ChunkPosition> for GlobalPosition {
-    fn from(value: ChunkPosition) -> Self {
-        Self {
-            x: value.x * CHUNK_SIZE as i32,
-            y: value.y * CHUNK_SIZE as i32,
-            z: value.z * CHUNK_SIZE as i32,
-        }
-    }
-}
-
-impl GlobalPosition {
-    pub fn new(x: i32, y: i32, z: i32) -> Self {
-        Self { x, y, z }
-    }
-}
-
-#[derive(Clone, Copy, Hash, Eq, PartialEq)]
-struct ChunkPosition {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-}
-
-impl From<IVec3> for ChunkPosition {
-    fn from(value: IVec3) -> Self {
-        Self {
-            x: value.x / CHUNK_SIZE as i32,
-            y: value.y / CHUNK_SIZE as i32,
-            z: value.z / CHUNK_SIZE as i32,
-        }
-    }
-}
-
-impl From<GlobalPosition> for ChunkPosition {
-    fn from(value: GlobalPosition) -> Self {
-        Self {
-            x: value.x / CHUNK_SIZE as i32,
-            y: value.y / CHUNK_SIZE as i32,
-            z: value.z / CHUNK_SIZE as i32,
-        }
-    }
-}
-
-impl ChunkPosition {
-    pub fn new(x: i32, y: i32, z: i32) -> Self {
-        Self { x, y, z }
-    }
-}
-
-impl From<GlobalPosition> for IVec3 {
-    fn from(value: GlobalPosition) -> Self {
-        Self {
-            x: value.x,
-            y: value.y,
-            z: value.z,
-        }
-    }
-}
-
-impl From<LocalPosition> for IVec3 {
-    fn from(value: LocalPosition) -> Self {
-        Self {
-            x: value.x,
-            y: value.y,
-            z: value.z,
-        }
-    }
-}
-
-impl From<ChunkPosition> for IVec3 {
-    fn from(value: ChunkPosition) -> Self {
-        Self {
-            x: value.x,
-            y: value.y,
-            z: value.z,
-        }
-    }
-}
 
 struct Chunk {
     data: [u8; CHUNK_VOLUME],
@@ -169,15 +30,17 @@ impl Chunk {
     }
 
     pub fn set_data(&mut self, position: LocalPosition, value: u8) {
-        let index = (position.x + (position.z * CHUNK_SIZE as i32)) as usize;
-
-        self.data[index] = value;
+        self.data[Self::index(position)] = value;
     }
 
     pub fn get_data(&self, position: LocalPosition) -> u8 {
-        let index = (position.x + (position.z * CHUNK_SIZE as i32)) as usize;
+        self.data[Self::index(position)]
+    }
 
-        self.data[index]
+    fn index(position: LocalPosition) -> usize {
+        (position.x as usize)
+            + ((position.z as usize) * CHUNK_SIZE)
+            + ((position.y as usize) * CHUNK_SIZE * CHUNK_SIZE)
     }
 }
 
@@ -228,7 +91,7 @@ impl World {
         } else {
             let chunk = Chunk::new();
 
-            self.chunks.insert(position.clone(), chunk);
+            self.chunks.insert(position, chunk);
             self.chunks.get_mut(&position).unwrap()
         }
     }
@@ -243,15 +106,21 @@ struct Camera {
 #[repr(C, packed)]
 struct ShaderData {
     quads: vk::DeviceAddress,
+    chunk_position: Vec3,
     camera_position: Mat4,
     camera_rotation: Mat4,
     camera_projection: Mat4,
 }
 
+struct ChunkData {
+    position: ChunkPosition,
+    quad_buffer: Buffer<Quad>,
+    data_buffer: Buffer<ShaderData>,
+}
+
 pub struct MainScene {
     world: World,
-    chunk_quads: Vec<Buffer<Quad>>,
-    shader_data: Buffer<ShaderData>,
+    chunk_data: Vec<ChunkData>,
     graphics_pipeline: GraphicsPipeline,
     camera: Camera,
     time: f64,
@@ -262,23 +131,32 @@ impl Scene for MainScene {
     where
         Self: Sized,
     {
-        let chunk_pos = ChunkPosition::new(-14, 60, 40);
-        println!(
-            "chunk pos to global pos: {}",
-            std::convert::Into::<GlobalPosition>::into(chunk_pos)
-        );
         let mut world = World::new();
         generate_sphere_world(&mut world, 32);
 
-        let mut chunk_quads = Vec::new();
+        let mut chunk_data = Vec::new();
 
-        for chunk_position in world.chunks.keys().copied().collect::<Vec<ChunkPosition>>() {
+        for (index, &chunk_position) in world
+            .chunks
+            .keys()
+            .copied()
+            .collect::<Vec<ChunkPosition>>()
+            .iter()
+            .enumerate()
+        {
             let quads = emit_quads_from_chunk(&mut world, chunk_position);
 
-            chunk_quads.push(Buffer::from_slice(state.context.clone(), &quads).unwrap());
-        }
+            if !quads.is_empty() {
+                // println!("writing quad list {} to obj", index);
+                // write_quads_to_obj(format!("quads/quad_buffer_{}.obj", index).into(), &quads);
 
-        let shader_data = Buffer::sized(state.context.clone(), 1).unwrap();
+                chunk_data.push(ChunkData {
+                    position: chunk_position,
+                    quad_buffer: Buffer::from_slice(state.context.clone(), &quads).unwrap(),
+                    data_buffer: Buffer::sized(state.context.clone(), 1).unwrap(),
+                });
+            }
+        }
 
         let graphics_pipeline = GraphicsPipeline::builder(state.context.clone())
             .with_push_constant_ranges(vec![
@@ -314,8 +192,7 @@ impl Scene for MainScene {
 
         Self {
             world,
-            chunk_quads,
-            shader_data,
+            chunk_data,
             graphics_pipeline,
             camera: Camera {
                 position: Vec3::ZERO,
@@ -341,11 +218,21 @@ impl Scene for MainScene {
         if state.window.relative_mouse_mode_enabled() {
             let mouse_delta = state.input_state.mouse_delta();
 
-            self.camera.rotation.z += mouse_delta.x;
-            self.camera.rotation.x += mouse_delta.y;
+            self.camera.rotation.z -= mouse_delta.x;
+            self.camera.rotation.x -= mouse_delta.y;
 
             if state.input_state.key_down(sdl::Keycode::W) {
                 self.camera.position.y += (self.camera.rotation.z.to_radians().cos()
+                    * camera_speed)
+                    * state.delta_time as f32;
+
+                self.camera.position.x -= (self.camera.rotation.z.to_radians().sin()
+                    * camera_speed)
+                    * state.delta_time as f32;
+            }
+
+            if state.input_state.key_down(sdl::Keycode::S) {
+                self.camera.position.y -= (self.camera.rotation.z.to_radians().cos()
                     * camera_speed)
                     * state.delta_time as f32;
 
@@ -354,12 +241,32 @@ impl Scene for MainScene {
                     * state.delta_time as f32;
             }
 
+            if state.input_state.key_down(sdl::Keycode::A) {
+                self.camera.position.y -= (self.camera.rotation.z.to_radians().sin()
+                    * camera_speed)
+                    * state.delta_time as f32;
+
+                self.camera.position.x -= (self.camera.rotation.z.to_radians().cos()
+                    * camera_speed)
+                    * state.delta_time as f32;
+            }
+
+            if state.input_state.key_down(sdl::Keycode::D) {
+                self.camera.position.y += (self.camera.rotation.z.to_radians().sin()
+                    * camera_speed)
+                    * state.delta_time as f32;
+
+                self.camera.position.x += (self.camera.rotation.z.to_radians().cos()
+                    * camera_speed)
+                    * state.delta_time as f32;
+            }
+
             if state.input_state.key_down(sdl::Keycode::SPACE) {
-                self.camera.position.y += camera_speed * state.delta_time as f32;
+                self.camera.position.z += camera_speed * state.delta_time as f32;
             }
 
             if state.input_state.key_down(sdl::Keycode::LSHIFT) {
-                self.camera.position.y -= camera_speed * state.delta_time as f32;
+                self.camera.position.z -= camera_speed * state.delta_time as f32;
             }
         }
 
@@ -379,17 +286,22 @@ impl Scene for MainScene {
                         1.0,
                     )
                     .clear_color_attachment(0, 0.2, 0.1, 0.8, 1.0)
+                    .clear_depth_attachment()
                     .bind_graphics_pipeline(&self.graphics_pipeline);
 
-                for quad_buffer in &self.chunk_quads {
-                    self.shader_data.update(
+                for data in &self.chunk_data {
+                    pass.update_buffer(
+                        &data.data_buffer,
                         0,
                         std::slice::from_ref(&ShaderData {
-                            quads: quad_buffer.device_address(),
+                            quads: data.quad_buffer.device_address(),
+                            chunk_position: data.position.into(),
                             camera_position: Mat4::from_translation(self.camera.position).inverse(),
-                            camera_rotation: Mat4::from_rotation_y(
-                                self.camera.rotation.y.to_radians(),
-                            )
+                            camera_rotation: (Mat4::from_rotation_z(
+                                self.camera.rotation.z.to_radians(),
+                            ) * Mat4::from_rotation_x(
+                                self.camera.rotation.x.to_radians(),
+                            ))
                             .inverse(),
                             camera_projection: camera::lh::proj::vulkan::perspective(
                                 self.camera.fov.to_radians(),
@@ -398,13 +310,12 @@ impl Scene for MainScene {
                                 100.0,
                             ),
                         }),
-                    );
-
-                    pass.push_constants(
+                    )
+                    .push_constants(
                         &self.graphics_pipeline,
-                        std::slice::from_ref(&self.shader_data.device_address()),
-                    );
-                    pass.draw(6, 1);
+                        std::slice::from_ref(&data.data_buffer.device_address()),
+                    )
+                    .draw(6 * data.quad_buffer.element_count() as u32, 1);
                 }
             },
         );
@@ -412,15 +323,15 @@ impl Scene for MainScene {
 }
 
 fn generate_sphere_world(world: &mut World, sphere_radius: i32) {
-    for x in -sphere_radius..=sphere_radius {
-        for y in -sphere_radius..=sphere_radius {
-            for z in -sphere_radius..=sphere_radius {
+    for x in -sphere_radius..sphere_radius {
+        for y in -sphere_radius..sphere_radius {
+            for z in -sphere_radius..sphere_radius {
                 let position = GlobalPosition::new(x, y, z);
-                let center = IVec3::ZERO;
+                let center = Vec3::ZERO;
 
                 let chunk = world.request_chunk(position.into());
 
-                if center.distance_squared(position.into()) <= sphere_radius {
+                if center.distance(position.into()).floor() <= sphere_radius as f32 {
                     chunk.set_data(position.into(), 1);
                 }
             }
@@ -434,24 +345,56 @@ fn emit_quads_from_chunk(world: &mut World, chunk_position: ChunkPosition) -> Ve
     for x in 0..CHUNK_SIZE as i32 {
         for y in 0..CHUNK_SIZE as i32 {
             for z in 0..CHUNK_SIZE as i32 {
-                let world_position: GlobalPosition =
-                    (IVec3::new(x, y, z) + IVec3::from(chunk_position)).into();
+                let world_position: GlobalPosition = GlobalPosition::new(x, y, z)
+                    + GlobalPosition::new(
+                        chunk_position.x * CHUNK_SIZE as i32,
+                        chunk_position.y * CHUNK_SIZE as i32,
+                        chunk_position.z * CHUNK_SIZE as i32,
+                    );
 
-                if world
-                    .request_chunk(world_position.into())
-                    .get_data(world_position.into())
-                    != 0
-                {
-                    if world
-                        .request_chunk((IVec3::from(world_position) + IVec3::Z).into())
-                        .get_data((IVec3::from(world_position) + IVec3::Z).into())
-                        == 0
-                    {
+                if world.block_at(world_position) != 0 {
+                    if world.block_at(world_position + GlobalPosition::Z) == 0 {
                         quads.push(Quad::new(
-                            (IVec3::from(world_position) + IVec3::Z).as_vec3(),
+                            (world_position + GlobalPosition::Z).into(),
                             Vec3::Y,
                             Vec3::X,
                         ));
+                    }
+
+                    if world.block_at(world_position - GlobalPosition::Z) == 0 {
+                        quads.push(Quad::new(
+                            (world_position + GlobalPosition::Y).into(),
+                            -Vec3::Y,
+                            Vec3::X,
+                        ));
+                    }
+
+                    if world.block_at(world_position + GlobalPosition::X) == 0 {
+                        quads.push(Quad::new(
+                            (world_position + GlobalPosition::X).into(),
+                            Vec3::Z,
+                            Vec3::Y,
+                        ));
+                    }
+
+                    if world.block_at(world_position - GlobalPosition::X) == 0 {
+                        quads.push(Quad::new(
+                            (world_position + GlobalPosition::Y).into(),
+                            Vec3::Z,
+                            -Vec3::Y,
+                        ));
+                    }
+
+                    if world.block_at(world_position + GlobalPosition::Y) == 0 {
+                        quads.push(Quad::new(
+                            (world_position + GlobalPosition::Y + GlobalPosition::X).into(),
+                            Vec3::Z,
+                            -Vec3::X,
+                        ));
+                    }
+
+                    if world.block_at(world_position - GlobalPosition::Y) == 0 {
+                        quads.push(Quad::new(world_position.into(), Vec3::Z, Vec3::X));
                     }
                 }
             }
@@ -459,4 +402,51 @@ fn emit_quads_from_chunk(world: &mut World, chunk_position: ChunkPosition) -> Ve
     }
 
     quads
+}
+
+fn write_quads_to_obj(path: PathBuf, quads: &[Quad]) {
+    let size_multipliers = [
+        (0.0, 1.0),
+        (1.0, 1.0),
+        (1.0, 0.0),
+        (1.0, 0.0),
+        (0.0, 0.0),
+        (0.0, 1.0),
+    ];
+
+    let file = File::create(path).unwrap();
+    let mut writer = BufWriter::new(file);
+
+    let mut vertices = Vec::new();
+    let mut normals = Vec::new();
+
+    for quad in quads {
+        for size_multiplier in &size_multipliers {
+            let position = quad.position;
+            let tangent = quad.tangent.normalize() * quad.tangent.length() * size_multiplier.1;
+            let bitangent =
+                quad.bitangent.normalize() * quad.bitangent.length() * size_multiplier.0;
+
+            vertices.push(position + tangent + bitangent);
+            normals.push(quad.bitangent.normalize().cross(quad.tangent.normalize()));
+        }
+    }
+
+    for vertex in &vertices {
+        writeln!(writer, "v {} {} {}", vertex.x, vertex.y, vertex.z).unwrap();
+    }
+
+    for normal in &normals {
+        writeln!(writer, "n {} {} {}", normal.x, normal.y, normal.z).unwrap();
+    }
+
+    for index in 0..(vertices.len() / 3) {
+        let x = (index * 3) + 1;
+        let y = (index * 3) + 2;
+        let z = (index * 3) + 3;
+
+        writeln!(writer, "f {}//{} {}//{} {}//{}", x, x, y, y, z, z).unwrap();
+        writeln!(writer, "f {}//{} {}//{} {}//{}", x, x, y, y, z, z).unwrap();
+        writeln!(writer, "f {}//{} {}//{} {}//{}", x, x, y, y, z, z).unwrap();
+    }
 }

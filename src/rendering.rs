@@ -1,8 +1,15 @@
+#![allow(unused)]
+
 use std::{
-    cell::RefCell, collections::HashMap, ffi::c_char, fs::File, io::Read, path::PathBuf, rc::Rc,
+    collections::HashMap,
+    ffi::{CStr, c_char},
+    fs::File,
+    io::Read,
+    path::PathBuf,
+    rc::Rc,
 };
 
-use ash::{khr, vk};
+use ash::vk;
 use glam::IVec2;
 use sdl3_sys::vulkan::SDL_Vulkan_GetInstanceExtensions;
 use toml::{Table, Value};
@@ -10,8 +17,8 @@ use toml::{Table, Value};
 pub mod vulkan;
 use crate::{
     rendering::vulkan::{
-        CommandBuffer, Device, Fence, GraphicsPipeline, Image, ImageDescriptorSet, ImageView,
-        Instance, Queue, Semaphore, Swapchain,
+        Buffer, CommandBuffer, Device, Fence, GraphicsPipeline, Image, ImageDescriptorSet,
+        Instance, Queue, Semaphore, general_buffer_memory_barrier, general_memory_barrier,
     },
     sdl,
 };
@@ -331,8 +338,8 @@ impl Rendergraph {
     /// begins a pass that uses attachments
     pub fn with_pass(
         &mut self,
-        color_attachments: Vec<&mut Image>,
-        depth_attachment: &mut Image,
+        color_attachments: Vec<&Image>,
+        depth_attachment: &Image,
         pass: impl FnOnce(&mut RendergraphPass),
     ) -> &mut Self {
         let num_attachments = color_attachments.len() + 1;
@@ -354,7 +361,7 @@ impl Rendergraph {
             .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE);
 
-        for color_attachment in color_attachments {
+        for color_attachment in &color_attachments {
             color_attachment.transfer_layout(
                 &self.command_buffer,
                 vk::ImageLayout::UNDEFINED,
@@ -389,10 +396,14 @@ impl Rendergraph {
                 .cmd_begin_rendering(self.command_buffer.handle(), &rendering_info);
         }
 
-        pass(&mut RendergraphPass::new(
+        let mut rendergraph_pass = RendergraphPass::new(
             self.context.clone(),
             self.command_buffer.clone(),
-        ));
+            &color_attachments,
+            depth_attachment,
+        );
+
+        pass(&mut rendergraph_pass);
 
         unsafe {
             self.context
@@ -422,17 +433,26 @@ impl Rendergraph {
 // | rendergraph_pass struct |
 // =-------------------------=
 
-pub struct RendergraphPass {
+pub struct RendergraphPass<'a> {
     context: Rc<Context>,
     command_buffer: Rc<CommandBuffer>,
+    color_attachments: &'a Vec<&'a Image>,
+    depth_attachment: &'a Image,
     current_viewport: vk::Viewport,
 }
 
-impl RendergraphPass {
-    pub fn new(context: Rc<Context>, command_buffer: Rc<CommandBuffer>) -> Self {
+impl<'a> RendergraphPass<'a> {
+    pub fn new(
+        context: Rc<Context>,
+        command_buffer: Rc<CommandBuffer>,
+        color_attachments: &'a Vec<&'a Image>,
+        depth_attachment: &'a Image,
+    ) -> Self {
         Self {
             context,
             command_buffer,
+            color_attachments,
+            depth_attachment,
             current_viewport: vk::Viewport::default(),
         }
     }
@@ -595,6 +615,18 @@ impl RendergraphPass {
         self
     }
 
+    /// Equivalent to Buffer::update(), but more idiomatic for pass method chaining
+    pub fn update_buffer<T>(
+        &mut self,
+        buffer: &Buffer<T>,
+        element_offset: usize,
+        data: &[T],
+    ) -> &mut Self {
+        buffer.update(element_offset, data);
+
+        self
+    }
+
     pub fn draw(&mut self, vertex_count: u32, instance_count: u32) -> &mut Self {
         unsafe {
             self.context.device().cmd_draw(
@@ -702,44 +734,4 @@ impl TaggedTextureAtlas {
             Err(())
         }
     }
-}
-
-fn general_image_memory_barrier<'a>(
-    image: &Image,
-    old_layout: vk::ImageLayout,
-    new_layout: vk::ImageLayout,
-) -> vk::ImageMemoryBarrier2<'a> {
-    vk::ImageMemoryBarrier2::default()
-        .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-        .src_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
-        .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-        .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
-        .old_layout(old_layout)
-        .new_layout(new_layout)
-        .image(image.handle())
-        .subresource_range(
-            vk::ImageSubresourceRange::default()
-                .layer_count(image.layer_count())
-                .level_count(image.mip_levels())
-                .aspect_mask(aspect_mask_from_format(image.format())),
-        )
-}
-
-fn aspect_mask_from_format(format: vk::Format) -> vk::ImageAspectFlags {
-    match format {
-        vk::Format::D32_SFLOAT_S8_UINT | vk::Format::D16_UNORM_S8_UINT => {
-            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
-        }
-        vk::Format::D32_SFLOAT | vk::Format::D16_UNORM => vk::ImageAspectFlags::DEPTH,
-        vk::Format::S8_UINT => vk::ImageAspectFlags::STENCIL,
-        _ => vk::ImageAspectFlags::COLOR,
-    }
-}
-
-fn general_memory_barrier<'a>() -> vk::MemoryBarrier2<'a> {
-    vk::MemoryBarrier2::default()
-        .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-        .src_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
-        .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-        .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
 }

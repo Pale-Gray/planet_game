@@ -1,3 +1,5 @@
+mod compression;
+mod positioning;
 mod scenes;
 
 use std::{cell::RefCell, rc::Rc};
@@ -36,10 +38,6 @@ pub struct PlanetGame {
 
 const TICK_DELTA_TIME: f64 = 1.0 / 30.0;
 
-// TODO: You need to ensure that the swapchain only has one owner
-//       so you must keep the ownership of the swapchain here, and
-//       only clone it per frame into the scene and for the rendergraph
-//       or things GO TO SHIT!!
 impl PlanetGame {
     pub fn new() -> Self {
         let sdl_context =
@@ -240,7 +238,7 @@ impl PlanetGame {
 
                     swapchain_image.transfer_layout(
                         self.rendergraph.command_buffer(),
-                        swapchain_image.current_layout(),
+                        vk::ImageLayout::GENERAL,
                         vk::ImageLayout::PRESENT_SRC_KHR,
                     );
 
