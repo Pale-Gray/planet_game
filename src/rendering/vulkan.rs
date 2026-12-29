@@ -1011,8 +1011,8 @@ impl GraphicsPipeline {
         self.handle
     }
 
-    pub fn layout(&self) -> &vk::PipelineLayout {
-        &self.pipeline_layout
+    pub fn layout(&self) -> vk::PipelineLayout {
+        self.pipeline_layout
     }
 }
 
@@ -1066,7 +1066,7 @@ impl GraphicsPipelineBuilder {
 
     pub fn with_image_descriptor_sets(
         &mut self,
-        descriptor_sets: Vec<&Rc<ImageDescriptorSet>>,
+        descriptor_sets: Vec<&ImageDescriptorSet>,
     ) -> &mut Self {
         self.descriptor_set_layouts = descriptor_sets.iter().map(|&set| set.layout()).collect();
 
@@ -1248,12 +1248,12 @@ impl GraphicsPipelineBuilder {
 
 pub struct ImageDescriptorInfo {
     index: u32,
-    image_view: Rc<ImageView>,
-    sampler: Rc<Sampler>,
+    image_view: ImageView,
+    sampler: Sampler,
 }
 
 impl ImageDescriptorInfo {
-    pub fn new(index: u32, image_view: Rc<ImageView>, sampler: Rc<Sampler>) -> Self {
+    pub fn new(index: u32, image_view: ImageView, sampler: Sampler) -> Self {
         Self {
             index,
             image_view,
@@ -1261,11 +1261,11 @@ impl ImageDescriptorInfo {
         }
     }
 
-    pub fn image_view(&self) -> &Rc<ImageView> {
+    pub fn image_view(&self) -> &ImageView {
         &self.image_view
     }
 
-    pub fn sampler(&self) -> &Rc<Sampler> {
+    pub fn sampler(&self) -> &Sampler {
         &self.sampler
     }
 
@@ -1295,7 +1295,7 @@ impl Drop for ImageDescriptorSet {
 }
 
 impl ImageDescriptorSet {
-    pub fn builder(context: Rc<Context>) -> ImageDescriptorSetBuilder {
+    pub fn builder<'a>(context: Rc<Context>) -> ImageDescriptorSetBuilder<'a> {
         ImageDescriptorSetBuilder::new(context)
     }
 
@@ -1304,7 +1304,7 @@ impl ImageDescriptorSet {
     }
 
     pub fn layout(&self) -> vk::DescriptorSetLayout {
-        self.layout.clone()
+        self.layout
     }
 
     pub fn get_info(&self, name: &str) -> Option<&ImageDescriptorInfo> {
@@ -1312,24 +1312,21 @@ impl ImageDescriptorSet {
     }
 }
 
-pub struct ImageDescriptorSetBuilder {
+pub struct ImageDescriptorSetBuilder<'a> {
     context: Rc<Context>,
-    image_views: Vec<(String, Rc<ImageView>)>,
+    images: Vec<(String, &'a Image)>,
 }
 
-impl ImageDescriptorSetBuilder {
+impl<'a> ImageDescriptorSetBuilder<'a> {
     fn new(context: Rc<Context>) -> Self {
         Self {
             context,
-            image_views: Vec::new(),
+            images: Vec::new(),
         }
     }
 
-    pub fn add_image(&mut self, name: &str, image: &Rc<Image>) -> &mut Self {
-        self.image_views.push((
-            String::from(name),
-            Rc::new(ImageView::new(self.context.clone(), image).unwrap()),
-        ));
+    pub fn add_image(&mut self, name: &str, image: &'a Image) -> &mut Self {
+        self.images.push((String::from(name), image));
 
         self
     }
@@ -1344,7 +1341,7 @@ impl ImageDescriptorSetBuilder {
 
             let layout_bindings = [vk::DescriptorSetLayoutBinding::default()
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(self.image_views.len() as u32)
+                .descriptor_count(self.images.len() as u32)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
 
             let descriptor_set_layout_create_info = vk::DescriptorSetLayoutCreateInfo::default()
@@ -1356,7 +1353,7 @@ impl ImageDescriptorSetBuilder {
                 .device()
                 .create_descriptor_set_layout(&descriptor_set_layout_create_info, None)?];
 
-            let descriptor_counts = [self.image_views.len() as u32];
+            let descriptor_counts = [self.images.len() as u32];
 
             let mut variable_descriptor_count_allocate_info =
                 vk::DescriptorSetVariableDescriptorCountAllocateInfo::default()
@@ -1377,16 +1374,16 @@ impl ImageDescriptorSetBuilder {
             let mut descriptors = Vec::new();
             let mut descriptor_infos = HashMap::new();
 
-            for (index, (name, image_view)) in self.image_views.iter().enumerate() {
+            for (index, (name, image)) in self.images.iter().enumerate() {
                 let descriptor_info = ImageDescriptorInfo::new(
                     index as u32,
-                    image_view.clone(),
-                    Rc::new(Sampler::new(
+                    ImageView::new(self.context.clone(), image)?,
+                    Sampler::new(
                         self.context.clone(),
                         vk::Filter::NEAREST,
                         vk::Filter::NEAREST,
                         vk::SamplerMipmapMode::LINEAR,
-                    )?),
+                    )?,
                 );
 
                 descriptors.push(

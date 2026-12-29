@@ -598,14 +598,14 @@ impl<'a> RendergraphPass<'a> {
 
     pub fn bind_image_descriptor_set(
         &mut self,
-        descriptor_set: &Rc<ImageDescriptorSet>,
+        descriptor_set: &ImageDescriptorSet,
         graphics_pipeline: &GraphicsPipeline,
     ) -> &mut Self {
         unsafe {
             self.context.device().cmd_bind_descriptor_sets(
                 self.command_buffer.handle(),
                 vk::PipelineBindPoint::GRAPHICS,
-                *graphics_pipeline.layout(),
+                graphics_pipeline.layout(),
                 0,
                 &[descriptor_set.handle()],
                 &[],
@@ -666,7 +666,7 @@ impl<'a> RendergraphPass<'a> {
 
             self.context.device().cmd_push_constants(
                 self.command_buffer.handle(),
-                *graphics_pipeline.layout(),
+                graphics_pipeline.layout(),
                 vk::ShaderStageFlags::VERTEX,
                 0,
                 &*values,
@@ -677,6 +677,7 @@ impl<'a> RendergraphPass<'a> {
     }
 }
 
+#[derive(Copy, Clone)]
 pub struct AtlasRect {
     pub position: IVec2,
     pub size: IVec2,
@@ -733,5 +734,13 @@ impl TaggedTextureAtlas {
         } else {
             Err(())
         }
+    }
+
+    pub fn get_rect(&self, name: &str) -> Option<AtlasRect> {
+        self.rects.get(name).cloned()
+    }
+
+    pub fn image(&self) -> &Image {
+        &self.image
     }
 }

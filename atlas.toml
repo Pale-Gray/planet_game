@@ -1,0 +1,6 @@
+[info]
+filename = "atlas.png"
+atlas_size = { width = 64, height = 64 }
+
+[tags]
+random_thing = { x = 0, y = 0, width = 16, height = 16 }

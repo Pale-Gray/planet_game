@@ -6,11 +6,15 @@ use std::{
 };
 
 use ash::vk;
+use color::ColorSpace;
 use glam::{IVec3, Mat4, Vec3, camera};
 
 use crate::{
     planet_game::positioning::{ChunkPosition, GlobalPosition, LocalPosition},
-    rendering::vulkan::{Buffer, GraphicsPipeline, ShaderModule},
+    rendering::{
+        AtlasRect, TaggedTextureAtlas,
+        vulkan::{Buffer, GraphicsPipeline, Image, ImageDescriptorSet, ShaderModule},
+    },
     scene::{Scene, SceneCreationState, SceneRenderState, SceneTickUpdateState, SceneUpdateState},
     sdl,
 };
@@ -50,14 +54,21 @@ struct Quad {
     position: Vec3,
     tangent: Vec3,
     bitangent: Vec3,
+    texture_location: AtlasRect,
 }
 
 impl Quad {
-    pub fn new(position: Vec3, tangent: Vec3, bitangent: Vec3) -> Self {
+    pub fn new(
+        position: Vec3,
+        tangent: Vec3,
+        bitangent: Vec3,
+        texture_location: AtlasRect,
+    ) -> Self {
         Self {
             position,
             tangent,
             bitangent,
+            texture_location,
         }
     }
 }
@@ -121,7 +132,9 @@ struct ChunkData {
 pub struct MainScene {
     world: World,
     chunk_data: Vec<ChunkData>,
+    atlas_image: Image,
     graphics_pipeline: GraphicsPipeline,
+    image_descriptor_set: ImageDescriptorSet,
     camera: Camera,
     time: f64,
 }
@@ -136,6 +149,21 @@ impl Scene for MainScene {
 
         let mut chunk_data = Vec::new();
 
+        let atlas_image = Image::from_file(
+            state.context.clone(),
+            vk::Format::R8G8B8A8_SRGB,
+            "atlas.png".into(),
+        )
+        .unwrap();
+
+        let tagged_atlas =
+            TaggedTextureAtlas::from_file(state.context.clone(), "atlas.toml".into()).unwrap();
+
+        let image_descriptor_set = ImageDescriptorSet::builder(state.context.clone())
+            .add_image("atlas", &atlas_image)
+            .build()
+            .unwrap();
+
         for (index, &chunk_position) in world
             .chunks
             .keys()
@@ -144,7 +172,7 @@ impl Scene for MainScene {
             .iter()
             .enumerate()
         {
-            let quads = emit_quads_from_chunk(&mut world, chunk_position);
+            let quads = emit_quads_from_chunk(&mut world, chunk_position, &tagged_atlas);
 
             if !quads.is_empty() {
                 // println!("writing quad list {} to obj", index);
@@ -164,6 +192,7 @@ impl Scene for MainScene {
                     .stage_flags(vk::ShaderStageFlags::VERTEX)
                     .size(size_of::<vk::DeviceSize>() as u32),
             ])
+            .with_image_descriptor_sets(vec![&image_descriptor_set])
             .with_line_width(1.0)
             .with_scissor_count(1)
             .with_viewport_count(1)
@@ -193,7 +222,9 @@ impl Scene for MainScene {
         Self {
             world,
             chunk_data,
+            atlas_image,
             graphics_pipeline,
+            image_descriptor_set,
             camera: Camera {
                 position: Vec3::ZERO,
                 rotation: Vec3::ZERO,
@@ -274,6 +305,8 @@ impl Scene for MainScene {
     }
 
     fn render_frame(&mut self, state: SceneRenderState) {
+        let color = color::Hsl::to_linear_srgb([self.time as f32 * 90.0, 25.0, 25.0]);
+
         state.rendergraph.with_pass(
             vec![state.swapchain_image],
             state.swapchain_depth_image,
@@ -285,9 +318,10 @@ impl Scene for MainScene {
                         0.0,
                         1.0,
                     )
-                    .clear_color_attachment(0, 0.2, 0.1, 0.8, 1.0)
+                    .clear_color_attachment(0, color[0], color[1], color[2], 1.0)
                     .clear_depth_attachment()
-                    .bind_graphics_pipeline(&self.graphics_pipeline);
+                    .bind_graphics_pipeline(&self.graphics_pipeline)
+                    .bind_image_descriptor_set(&self.image_descriptor_set, &self.graphics_pipeline);
 
                 for data in &self.chunk_data {
                     pass.update_buffer(
@@ -339,7 +373,11 @@ fn generate_sphere_world(world: &mut World, sphere_radius: i32) {
     }
 }
 
-fn emit_quads_from_chunk(world: &mut World, chunk_position: ChunkPosition) -> Vec<Quad> {
+fn emit_quads_from_chunk(
+    world: &mut World,
+    chunk_position: ChunkPosition,
+    atlas: &TaggedTextureAtlas,
+) -> Vec<Quad> {
     let mut quads = Vec::new();
 
     for x in 0..CHUNK_SIZE as i32 {
@@ -358,6 +396,7 @@ fn emit_quads_from_chunk(world: &mut World, chunk_position: ChunkPosition) -> Ve
                             (world_position + GlobalPosition::Z).into(),
                             Vec3::Y,
                             Vec3::X,
+                            atlas.get_rect("random_thing").unwrap(),
                         ));
                     }
 
@@ -366,6 +405,7 @@ fn emit_quads_from_chunk(world: &mut World, chunk_position: ChunkPosition) -> Ve
                             (world_position + GlobalPosition::Y).into(),
                             -Vec3::Y,
                             Vec3::X,
+                            atlas.get_rect("random_thing").unwrap(),
                         ));
                     }
 
@@ -374,6 +414,7 @@ fn emit_quads_from_chunk(world: &mut World, chunk_position: ChunkPosition) -> Ve
                             (world_position + GlobalPosition::X).into(),
                             Vec3::Z,
                             Vec3::Y,
+                            atlas.get_rect("random_thing").unwrap(),
                         ));
                     }
 
@@ -382,6 +423,7 @@ fn emit_quads_from_chunk(world: &mut World, chunk_position: ChunkPosition) -> Ve
                             (world_position + GlobalPosition::Y).into(),
                             Vec3::Z,
                             -Vec3::Y,
+                            atlas.get_rect("random_thing").unwrap(),
                         ));
                     }
 
@@ -390,11 +432,17 @@ fn emit_quads_from_chunk(world: &mut World, chunk_position: ChunkPosition) -> Ve
                             (world_position + GlobalPosition::Y + GlobalPosition::X).into(),
                             Vec3::Z,
                             -Vec3::X,
+                            atlas.get_rect("random_thing").unwrap(),
                         ));
                     }
 
                     if world.block_at(world_position - GlobalPosition::Y) == 0 {
-                        quads.push(Quad::new(world_position.into(), Vec3::Z, Vec3::X));
+                        quads.push(Quad::new(
+                            world_position.into(),
+                            Vec3::Z,
+                            Vec3::X,
+                            atlas.get_rect("random_thing").unwrap(),
+                        ));
                     }
                 }
             }
