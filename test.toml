@@ -1,9 +1,0 @@
-[info]
-filename = "sprite.png"
-atlas_size = { width = 32, height = 32 }
-
-[tags]
-part_bottomright = { x = 16, y = 16, width = 16, height = 16 }
-part_bottomleft = { x = 0, y = 16, width = 16, height = 16 }
-part_topright = { x = 16, y = 0, width = 16, height = 16 }
-part_topleft = { x = 0, y = 0, width = 16, height = 16 }
