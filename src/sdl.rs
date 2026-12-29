@@ -1,5 +1,6 @@
+#![allow(unused)]
+
 use std::{cell::RefCell, rc::Rc};
-#[allow(unused)]
 use std::{
     ffi::{CStr, CString},
     os::raw::c_void,
