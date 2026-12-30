@@ -70,13 +70,13 @@ impl PackedVec {
     }
 }
 
-pub struct Palette<T: PartialEq + Clone> {
+pub struct Palette<T: PartialEq> {
     values: Vec<T>,
     data: PackedVec,
     bit_size: usize,
 }
 
-impl<T: PartialEq + Clone> Palette<T> {
+impl<T: PartialEq> Palette<T> {
     pub fn new(element_count: usize) -> Self {
         Self {
             values: Vec::new(),
@@ -105,13 +105,13 @@ impl<T: PartialEq + Clone> Palette<T> {
         }
     }
 
-    pub fn get(&self, index: usize) -> Option<T> {
+    pub fn get(&self, index: usize) -> Option<&T> {
         let index = self.data.get(index).unwrap_or(0) as usize;
 
         if index == 0 {
             None
         } else {
-            self.values.get(index - 1).cloned()
+            self.values.get(index - 1)
         }
     }
 }

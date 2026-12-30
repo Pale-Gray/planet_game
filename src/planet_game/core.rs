@@ -25,7 +25,7 @@ impl Chunk {
         self.data.set(Self::index(position), block_name);
     }
 
-    pub fn get_block(&self, position: LocalPosition) -> Option<String> {
+    pub fn get_block(&self, position: LocalPosition) -> Option<&String> {
         self.data.get(Self::index(position))
     }
 
@@ -51,7 +51,7 @@ impl World {
         &self.chunks
     }
 
-    pub fn block_at(&self, position: GlobalPosition) -> Option<String> {
+    pub fn block_at(&self, position: GlobalPosition) -> Option<&String> {
         self.chunks
             .get(&position.into())?
             .get_block(position.into())
