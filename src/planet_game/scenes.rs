@@ -10,7 +10,10 @@ use color::ColorSpace;
 use glam::{Mat4, Vec3, camera};
 
 use crate::{
-    planet_game::positioning::{ChunkPosition, GlobalPosition, LocalPosition},
+    planet_game::{
+        core::World,
+        positioning::{ChunkPosition, GlobalPosition, LocalPosition},
+    },
     rendering::{
         AtlasTags, Bounds, CombinedImageSamplerDescriptorSet,
         vulkan::{Buffer, GraphicsPipeline, Image, ShaderModule},
@@ -18,35 +21,6 @@ use crate::{
     scene::{Scene, SceneCreationState, SceneRenderState, SceneTickUpdateState, SceneUpdateState},
     sdl,
 };
-
-const CHUNK_SIZE: usize = 16;
-const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
-
-struct Chunk {
-    data: [u8; CHUNK_VOLUME],
-}
-
-impl Chunk {
-    pub fn new() -> Self {
-        Self {
-            data: [0; CHUNK_VOLUME],
-        }
-    }
-
-    pub fn set_data(&mut self, position: LocalPosition, value: u8) {
-        self.data[Self::index(position)] = value;
-    }
-
-    pub fn get_data(&self, position: LocalPosition) -> u8 {
-        self.data[Self::index(position)]
-    }
-
-    fn index(position: LocalPosition) -> usize {
-        (position.x as usize)
-            + ((position.z as usize) * CHUNK_SIZE)
-            + ((position.y as usize) * CHUNK_SIZE * CHUNK_SIZE)
-    }
-}
 
 #[derive(Clone, Copy)]
 #[repr(C, packed)]
@@ -64,41 +38,6 @@ impl Quad {
             tangent,
             bitangent,
             texture_location,
-        }
-    }
-}
-
-struct World {
-    chunks: HashMap<ChunkPosition, Chunk>,
-}
-
-impl World {
-    pub fn new() -> Self {
-        Self {
-            chunks: HashMap::new(),
-        }
-    }
-
-    pub fn block_at(&self, position: GlobalPosition) -> u8 {
-        if let Some(chunk) = self.chunks.get(&position.into()) {
-            chunk.get_data(position.into())
-        } else {
-            0
-        }
-    }
-
-    pub fn chunk_at(&mut self, position: ChunkPosition) -> Option<&mut Chunk> {
-        self.chunks.get_mut(&position)
-    }
-
-    pub fn request_chunk(&mut self, position: ChunkPosition) -> &mut Chunk {
-        if let Some(chunk) = self.chunks.get_mut(&position) {
-            chunk
-        } else {
-            let chunk = Chunk::new();
-
-            self.chunks.insert(position, chunk);
-            self.chunks.get_mut(&position).unwrap()
         }
     }
 }
@@ -152,7 +91,12 @@ impl Scene for MainScene {
 
         let atlas_tags = AtlasTags::new("atlas.toml".into());
 
-        for chunk_position in world.chunks.keys().copied().collect::<Vec<ChunkPosition>>() {
+        for chunk_position in world
+            .chunks()
+            .keys()
+            .copied()
+            .collect::<Vec<ChunkPosition>>()
+        {
             let quads = emit_quads_from_chunk(&mut world, chunk_position, &atlas_tags);
 
             if !quads.is_empty() {
@@ -241,8 +185,8 @@ impl Scene for MainScene {
         if state.window.relative_mouse_mode_enabled() {
             let mouse_delta = state.input_state.mouse_delta();
 
-            self.camera.rotation.z -= mouse_delta.x * 0.75;
-            self.camera.rotation.x -= mouse_delta.y * 0.75;
+            self.camera.rotation.z -= mouse_delta.x * 0.25;
+            self.camera.rotation.x -= mouse_delta.y * 0.25;
 
             if state.input_state.key_down(sdl::Keycode::W) {
                 self.camera.position.y += (self.camera.rotation.z.to_radians().cos()
@@ -351,6 +295,8 @@ impl Scene for MainScene {
     }
 }
 
+const CHUNK_SIZE: i32 = 16;
+
 fn generate_sphere_world(world: &mut World, sphere_radius: i32) {
     for x in -sphere_radius..sphere_radius {
         for y in -sphere_radius..sphere_radius {
@@ -361,7 +307,7 @@ fn generate_sphere_world(world: &mut World, sphere_radius: i32) {
                 let chunk = world.request_chunk(position.into());
 
                 if center.distance(position.into()).floor() <= sphere_radius as f32 {
-                    chunk.set_data(position.into(), 1);
+                    chunk.set_block(position.into(), "solid".to_string());
                 }
             }
         }
@@ -375,18 +321,18 @@ fn emit_quads_from_chunk(
 ) -> Vec<Quad> {
     let mut quads = Vec::new();
 
-    for x in 0..CHUNK_SIZE as i32 {
-        for y in 0..CHUNK_SIZE as i32 {
-            for z in 0..CHUNK_SIZE as i32 {
+    for x in 0..CHUNK_SIZE {
+        for y in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
                 let world_position: GlobalPosition = GlobalPosition::new(x, y, z)
                     + GlobalPosition::new(
-                        chunk_position.x * CHUNK_SIZE as i32,
-                        chunk_position.y * CHUNK_SIZE as i32,
-                        chunk_position.z * CHUNK_SIZE as i32,
+                        chunk_position.x * CHUNK_SIZE,
+                        chunk_position.y * CHUNK_SIZE,
+                        chunk_position.z * CHUNK_SIZE,
                     );
 
-                if world.block_at(world_position) != 0 {
-                    if world.block_at(world_position + GlobalPosition::Z) == 0 {
+                if world.block_at(world_position).is_some() {
+                    if world.block_at(world_position + GlobalPosition::Z).is_none() {
                         quads.push(Quad::new(
                             (world_position + GlobalPosition::Z).into(),
                             Vec3::Y,
@@ -395,7 +341,7 @@ fn emit_quads_from_chunk(
                         ));
                     }
 
-                    if world.block_at(world_position - GlobalPosition::Z) == 0 {
+                    if world.block_at(world_position - GlobalPosition::Z).is_none() {
                         quads.push(Quad::new(
                             (world_position + GlobalPosition::Y).into(),
                             -Vec3::Y,
@@ -404,7 +350,7 @@ fn emit_quads_from_chunk(
                         ));
                     }
 
-                    if world.block_at(world_position + GlobalPosition::X) == 0 {
+                    if world.block_at(world_position + GlobalPosition::X).is_none() {
                         quads.push(Quad::new(
                             (world_position + GlobalPosition::X).into(),
                             Vec3::Z,
@@ -413,7 +359,7 @@ fn emit_quads_from_chunk(
                         ));
                     }
 
-                    if world.block_at(world_position - GlobalPosition::X) == 0 {
+                    if world.block_at(world_position - GlobalPosition::X).is_none() {
                         quads.push(Quad::new(
                             (world_position + GlobalPosition::Y).into(),
                             Vec3::Z,
@@ -422,7 +368,7 @@ fn emit_quads_from_chunk(
                         ));
                     }
 
-                    if world.block_at(world_position + GlobalPosition::Y) == 0 {
+                    if world.block_at(world_position + GlobalPosition::Y).is_none() {
                         quads.push(Quad::new(
                             (world_position + GlobalPosition::Y + GlobalPosition::X).into(),
                             Vec3::Z,
@@ -431,7 +377,7 @@ fn emit_quads_from_chunk(
                         ));
                     }
 
-                    if world.block_at(world_position - GlobalPosition::Y) == 0 {
+                    if world.block_at(world_position - GlobalPosition::Y).is_none() {
                         quads.push(Quad::new(
                             world_position.into(),
                             Vec3::Z,

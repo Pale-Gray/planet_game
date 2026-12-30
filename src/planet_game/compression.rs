@@ -35,7 +35,7 @@ impl PackedVec {
 
         let value = (value as u32) << (u32::BITS as usize - self.bit_size);
         let mut left_right_combined = ((left as u32) << u16::BITS) | right as u32;
-        let mask = (u32::MAX >> (u32::BITS as usize - self.bit_size)) ^ u32::MAX;
+        let mask = (u32::MAX >> self.bit_size) ^ u32::MAX;
 
         let shift = (element_index * self.bit_size) & (u16::BITS as usize - 1);
         left_right_combined &= (mask >> shift) ^ u32::MAX;
@@ -53,7 +53,7 @@ impl PackedVec {
         let left = self.data.get(index).copied()?;
         let right = self.data.get(index + 1).copied().unwrap_or(0);
         let mut left_right_combined = ((left as u32) << u16::BITS) | right as u32;
-        let mask = (u32::MAX >> (u32::BITS as usize - self.bit_size)) ^ u32::MAX;
+        let mask = (u32::MAX >> self.bit_size) ^ u32::MAX;
 
         let shift = (element_index * self.bit_size) & (u16::BITS as usize - 1);
         left_right_combined &= mask >> shift;
@@ -106,8 +106,12 @@ impl<T: PartialEq + Clone> Palette<T> {
     }
 
     pub fn get(&self, index: usize) -> Option<T> {
-        let index = self.data.get(index).unwrap_or(0) as usize - 1;
+        let index = self.data.get(index).unwrap_or(0) as usize;
 
-        self.values.get(index).cloned()
+        if index == 0 {
+            None
+        } else {
+            self.values.get(index - 1).cloned()
+        }
     }
 }
