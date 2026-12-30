@@ -1,4 +1,4 @@
-use crate::rendering::Context;
+use crate::rendering::{CombinedImageSamplerDescriptorSet, Context};
 use ash::{khr, vk};
 use image::ImageReader;
 use std::collections::HashMap;
@@ -1064,9 +1064,9 @@ impl GraphicsPipelineBuilder {
         self
     }
 
-    pub fn with_image_descriptor_sets(
+    pub fn with_combined_image_sampler_descriptor_sets(
         &mut self,
-        descriptor_sets: Vec<&ImageDescriptorSet>,
+        descriptor_sets: Vec<&CombinedImageSamplerDescriptorSet>,
     ) -> &mut Self {
         self.descriptor_set_layouts = descriptor_sets.iter().map(|&set| set.layout()).collect();
 
@@ -1241,177 +1241,6 @@ impl GraphicsPipelineBuilder {
                 context: self.context.clone(),
                 pipeline_layout,
                 handle,
-            })
-        }
-    }
-}
-
-pub struct ImageDescriptorInfo {
-    index: u32,
-    image_view: ImageView,
-    sampler: Sampler,
-}
-
-impl ImageDescriptorInfo {
-    pub fn new(index: u32, image_view: ImageView, sampler: Sampler) -> Self {
-        Self {
-            index,
-            image_view,
-            sampler,
-        }
-    }
-
-    pub fn image_view(&self) -> &ImageView {
-        &self.image_view
-    }
-
-    pub fn sampler(&self) -> &Sampler {
-        &self.sampler
-    }
-
-    pub fn index(&self) -> u32 {
-        self.index
-    }
-}
-
-pub struct ImageDescriptorSet {
-    context: Rc<Context>,
-    handle: vk::DescriptorSet,
-    layout: vk::DescriptorSetLayout,
-    descriptors: HashMap<String, ImageDescriptorInfo>,
-}
-
-impl Drop for ImageDescriptorSet {
-    fn drop(&mut self) {
-        #[cfg(debug_assertions)]
-        println!("dropping image descriptor set");
-
-        unsafe {
-            self.context
-                .device()
-                .destroy_descriptor_set_layout(self.layout, None);
-        }
-    }
-}
-
-impl ImageDescriptorSet {
-    pub fn builder<'a>(context: Rc<Context>) -> ImageDescriptorSetBuilder<'a> {
-        ImageDescriptorSetBuilder::new(context)
-    }
-
-    pub fn handle(&self) -> vk::DescriptorSet {
-        self.handle
-    }
-
-    pub fn layout(&self) -> vk::DescriptorSetLayout {
-        self.layout
-    }
-
-    pub fn get_info(&self, name: &str) -> Option<&ImageDescriptorInfo> {
-        self.descriptors.get(name)
-    }
-}
-
-pub struct ImageDescriptorSetBuilder<'a> {
-    context: Rc<Context>,
-    images: Vec<(String, &'a Image)>,
-}
-
-impl<'a> ImageDescriptorSetBuilder<'a> {
-    fn new(context: Rc<Context>) -> Self {
-        Self {
-            context,
-            images: Vec::new(),
-        }
-    }
-
-    pub fn add_image(&mut self, name: &str, image: &'a Image) -> &mut Self {
-        self.images.push((String::from(name), image));
-
-        self
-    }
-
-    pub fn build(&self) -> Result<ImageDescriptorSet, vk::Result> {
-        unsafe {
-            let descriptor_binding_flags = [vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT];
-
-            let mut layout_binding_flags_create_info =
-                vk::DescriptorSetLayoutBindingFlagsCreateInfo::default()
-                    .binding_flags(&descriptor_binding_flags);
-
-            let layout_bindings = [vk::DescriptorSetLayoutBinding::default()
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(self.images.len() as u32)
-                .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
-
-            let descriptor_set_layout_create_info = vk::DescriptorSetLayoutCreateInfo::default()
-                .bindings(&layout_bindings)
-                .push_next(&mut layout_binding_flags_create_info);
-
-            let layouts = [self
-                .context
-                .device()
-                .create_descriptor_set_layout(&descriptor_set_layout_create_info, None)?];
-
-            let descriptor_counts = [self.images.len() as u32];
-
-            let mut variable_descriptor_count_allocate_info =
-                vk::DescriptorSetVariableDescriptorCountAllocateInfo::default()
-                    .descriptor_counts(&descriptor_counts);
-
-            let descriptor_set_allocate_info = vk::DescriptorSetAllocateInfo::default()
-                .descriptor_pool(*self.context.descriptor_pool())
-                .set_layouts(&layouts)
-                .push_next(&mut variable_descriptor_count_allocate_info);
-
-            let handle = *self
-                .context
-                .device()
-                .allocate_descriptor_sets(&descriptor_set_allocate_info)?
-                .first()
-                .unwrap();
-
-            let mut descriptors = Vec::new();
-            let mut descriptor_infos = HashMap::new();
-
-            for (index, (name, image)) in self.images.iter().enumerate() {
-                let descriptor_info = ImageDescriptorInfo::new(
-                    index as u32,
-                    ImageView::new(self.context.clone(), image)?,
-                    Sampler::new(
-                        self.context.clone(),
-                        vk::Filter::NEAREST,
-                        vk::Filter::NEAREST,
-                        vk::SamplerMipmapMode::LINEAR,
-                    )?,
-                );
-
-                descriptors.push(
-                    vk::DescriptorImageInfo::default()
-                        .image_view(descriptor_info.image_view.handle())
-                        .sampler(descriptor_info.sampler.handle())
-                        .image_layout(vk::ImageLayout::GENERAL),
-                );
-
-                descriptor_infos.insert(String::from(name), descriptor_info);
-            }
-
-            let write_descriptor_sets = [vk::WriteDescriptorSet::default()
-                .dst_set(handle)
-                .dst_binding(0)
-                .descriptor_count(descriptors.len() as u32)
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .image_info(&descriptors)];
-
-            self.context
-                .device()
-                .update_descriptor_sets(&write_descriptor_sets, &[]);
-
-            Ok(ImageDescriptorSet {
-                context: self.context.clone(),
-                layout: layouts[0],
-                handle,
-                descriptors: descriptor_infos,
             })
         }
     }

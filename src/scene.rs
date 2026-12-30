@@ -1,12 +1,10 @@
 use std::rc::Rc;
 
-use glam::{IVec2, Vec2};
-
 use crate::{
     input::InputState,
     rendering::{
         Context, Rendergraph,
-        vulkan::{Fence, Image, Semaphore, Swapchain},
+        vulkan::{Image, Swapchain},
     },
     sdl,
 };

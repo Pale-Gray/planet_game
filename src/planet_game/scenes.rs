@@ -7,13 +7,13 @@ use std::{
 
 use ash::vk;
 use color::ColorSpace;
-use glam::{IVec3, Mat4, Vec3, camera};
+use glam::{Mat4, Vec3, camera};
 
 use crate::{
     planet_game::positioning::{ChunkPosition, GlobalPosition, LocalPosition},
     rendering::{
-        AtlasRect, TaggedTextureAtlas,
-        vulkan::{Buffer, GraphicsPipeline, Image, ImageDescriptorSet, ShaderModule},
+        AtlasTags, Bounds, CombinedImageSamplerDescriptorSet,
+        vulkan::{Buffer, GraphicsPipeline, Image, ShaderModule},
     },
     scene::{Scene, SceneCreationState, SceneRenderState, SceneTickUpdateState, SceneUpdateState},
     sdl,
@@ -54,16 +54,11 @@ struct Quad {
     position: Vec3,
     tangent: Vec3,
     bitangent: Vec3,
-    texture_location: AtlasRect,
+    texture_location: Bounds,
 }
 
 impl Quad {
-    pub fn new(
-        position: Vec3,
-        tangent: Vec3,
-        bitangent: Vec3,
-        texture_location: AtlasRect,
-    ) -> Self {
+    pub fn new(position: Vec3, tangent: Vec3, bitangent: Vec3, texture_location: Bounds) -> Self {
         Self {
             position,
             tangent,
@@ -132,9 +127,8 @@ struct ChunkData {
 pub struct MainScene {
     world: World,
     chunk_data: Vec<ChunkData>,
-    atlas_image: Image,
     graphics_pipeline: GraphicsPipeline,
-    image_descriptor_set: ImageDescriptorSet,
+    combined_image_sampler_descriptor_set: CombinedImageSamplerDescriptorSet,
     camera: Camera,
     time: f64,
 }
@@ -156,28 +150,12 @@ impl Scene for MainScene {
         )
         .unwrap();
 
-        let tagged_atlas =
-            TaggedTextureAtlas::from_file(state.context.clone(), "atlas.toml".into()).unwrap();
+        let atlas_tags = AtlasTags::new("atlas.toml".into());
 
-        let image_descriptor_set = ImageDescriptorSet::builder(state.context.clone())
-            .add_image("atlas", &atlas_image)
-            .build()
-            .unwrap();
-
-        for (index, &chunk_position) in world
-            .chunks
-            .keys()
-            .copied()
-            .collect::<Vec<ChunkPosition>>()
-            .iter()
-            .enumerate()
-        {
-            let quads = emit_quads_from_chunk(&mut world, chunk_position, &tagged_atlas);
+        for chunk_position in world.chunks.keys().copied().collect::<Vec<ChunkPosition>>() {
+            let quads = emit_quads_from_chunk(&mut world, chunk_position, &atlas_tags);
 
             if !quads.is_empty() {
-                // println!("writing quad list {} to obj", index);
-                // write_quads_to_obj(format!("quads/quad_buffer_{}.obj", index).into(), &quads);
-
                 chunk_data.push(ChunkData {
                     position: chunk_position,
                     quad_buffer: Buffer::from_slice(state.context.clone(), &quads).unwrap(),
@@ -186,13 +164,28 @@ impl Scene for MainScene {
             }
         }
 
+        let mut combined_image_sampler_descriptor_set =
+            CombinedImageSamplerDescriptorSet::new(state.context.clone());
+
+        combined_image_sampler_descriptor_set.add_image(
+            "atlas",
+            Image::from_file(
+                state.context.clone(),
+                vk::Format::R8G8B8A8_SRGB,
+                "atlas.png".into(),
+            )
+            .unwrap(),
+        );
+
         let graphics_pipeline = GraphicsPipeline::builder(state.context.clone())
             .with_push_constant_ranges(vec![
                 vk::PushConstantRange::default()
                     .stage_flags(vk::ShaderStageFlags::VERTEX)
                     .size(size_of::<vk::DeviceSize>() as u32),
             ])
-            .with_image_descriptor_sets(vec![&image_descriptor_set])
+            .with_combined_image_sampler_descriptor_sets(vec![
+                &combined_image_sampler_descriptor_set,
+            ])
             .with_line_width(1.0)
             .with_scissor_count(1)
             .with_viewport_count(1)
@@ -222,9 +215,8 @@ impl Scene for MainScene {
         Self {
             world,
             chunk_data,
-            atlas_image,
             graphics_pipeline,
-            image_descriptor_set,
+            combined_image_sampler_descriptor_set,
             camera: Camera {
                 position: Vec3::ZERO,
                 rotation: Vec3::ZERO,
@@ -249,8 +241,8 @@ impl Scene for MainScene {
         if state.window.relative_mouse_mode_enabled() {
             let mouse_delta = state.input_state.mouse_delta();
 
-            self.camera.rotation.z -= mouse_delta.x;
-            self.camera.rotation.x -= mouse_delta.y;
+            self.camera.rotation.z -= mouse_delta.x * 0.75;
+            self.camera.rotation.x -= mouse_delta.y * 0.75;
 
             if state.input_state.key_down(sdl::Keycode::W) {
                 self.camera.position.y += (self.camera.rotation.z.to_radians().cos()
@@ -321,7 +313,10 @@ impl Scene for MainScene {
                     .clear_color_attachment(0, color[0], color[1], color[2], 1.0)
                     .clear_depth_attachment()
                     .bind_graphics_pipeline(&self.graphics_pipeline)
-                    .bind_image_descriptor_set(&self.image_descriptor_set, &self.graphics_pipeline);
+                    .bind_combined_image_sampler_descriptor_set(
+                        &self.combined_image_sampler_descriptor_set,
+                        &self.graphics_pipeline,
+                    );
 
                 for data in &self.chunk_data {
                     pass.update_buffer(
@@ -376,7 +371,7 @@ fn generate_sphere_world(world: &mut World, sphere_radius: i32) {
 fn emit_quads_from_chunk(
     world: &mut World,
     chunk_position: ChunkPosition,
-    atlas: &TaggedTextureAtlas,
+    atlas: &AtlasTags,
 ) -> Vec<Quad> {
     let mut quads = Vec::new();
 
@@ -396,7 +391,7 @@ fn emit_quads_from_chunk(
                             (world_position + GlobalPosition::Z).into(),
                             Vec3::Y,
                             Vec3::X,
-                            atlas.get_rect("random_thing").unwrap(),
+                            atlas.get_bounds("random_thing").unwrap(),
                         ));
                     }
 
@@ -405,7 +400,7 @@ fn emit_quads_from_chunk(
                             (world_position + GlobalPosition::Y).into(),
                             -Vec3::Y,
                             Vec3::X,
-                            atlas.get_rect("random_thing").unwrap(),
+                            atlas.get_bounds("random_thing").unwrap(),
                         ));
                     }
 
@@ -414,7 +409,7 @@ fn emit_quads_from_chunk(
                             (world_position + GlobalPosition::X).into(),
                             Vec3::Z,
                             Vec3::Y,
-                            atlas.get_rect("random_thing").unwrap(),
+                            atlas.get_bounds("random_thing").unwrap(),
                         ));
                     }
 
@@ -423,7 +418,7 @@ fn emit_quads_from_chunk(
                             (world_position + GlobalPosition::Y).into(),
                             Vec3::Z,
                             -Vec3::Y,
-                            atlas.get_rect("random_thing").unwrap(),
+                            atlas.get_bounds("random_thing").unwrap(),
                         ));
                     }
 
@@ -432,7 +427,7 @@ fn emit_quads_from_chunk(
                             (world_position + GlobalPosition::Y + GlobalPosition::X).into(),
                             Vec3::Z,
                             -Vec3::X,
-                            atlas.get_rect("random_thing").unwrap(),
+                            atlas.get_bounds("random_thing").unwrap(),
                         ));
                     }
 
@@ -441,7 +436,7 @@ fn emit_quads_from_chunk(
                             world_position.into(),
                             Vec3::Z,
                             Vec3::X,
-                            atlas.get_rect("random_thing").unwrap(),
+                            atlas.get_bounds("random_thing").unwrap(),
                         ));
                     }
                 }

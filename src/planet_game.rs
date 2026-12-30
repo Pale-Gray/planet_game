@@ -1,4 +1,5 @@
 mod compression;
+mod core;
 mod positioning;
 mod scenes;
 

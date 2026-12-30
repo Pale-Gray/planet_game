@@ -10,15 +10,15 @@ use std::{
 };
 
 use ash::vk;
-use glam::IVec2;
+use glam::{IVec2, IVec3};
 use sdl3_sys::vulkan::SDL_Vulkan_GetInstanceExtensions;
 use toml::{Table, Value};
 
 pub mod vulkan;
 use crate::{
     rendering::vulkan::{
-        Buffer, CommandBuffer, Device, Fence, GraphicsPipeline, Image, ImageDescriptorSet,
-        Instance, Queue, Semaphore, general_buffer_memory_barrier, general_memory_barrier,
+        Buffer, CommandBuffer, Device, Fence, GraphicsPipeline, Image, Instance, Queue, Sampler,
+        Semaphore, general_buffer_memory_barrier, general_memory_barrier,
     },
     sdl,
 };
@@ -596,9 +596,9 @@ impl<'a> RendergraphPass<'a> {
         self
     }
 
-    pub fn bind_image_descriptor_set(
+    pub fn bind_combined_image_sampler_descriptor_set(
         &mut self,
-        descriptor_set: &ImageDescriptorSet,
+        descriptor_set: &CombinedImageSamplerDescriptorSet,
         graphics_pipeline: &GraphicsPipeline,
     ) -> &mut Self {
         unsafe {
@@ -677,70 +677,226 @@ impl<'a> RendergraphPass<'a> {
     }
 }
 
+pub struct DescriptorSetImage {
+    index: u32,
+    image: Image,
+    sampler: Sampler,
+}
+
+pub struct CombinedImageSamplerDescriptorSet {
+    context: Rc<Context>,
+    layout: vk::DescriptorSetLayout,
+    handle: vk::DescriptorSet,
+    images: HashMap<String, DescriptorSetImage>,
+}
+
+impl Drop for CombinedImageSamplerDescriptorSet {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        println!("dropping combined image sampler descriptor set");
+
+        unsafe {
+            self.context
+                .device()
+                .destroy_descriptor_set_layout(self.layout, None);
+        }
+    }
+}
+
+impl CombinedImageSamplerDescriptorSet {
+    pub fn new(context: Rc<Context>) -> Self {
+        unsafe {
+            let binding = vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(DESCRIPTOR_POOL_COUNT)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT);
+
+            let mut layout_binding_flags_create_info =
+                vk::DescriptorSetLayoutBindingFlagsCreateInfo::default()
+                    .binding_flags(&[vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT]);
+
+            let layout_create_info = vk::DescriptorSetLayoutCreateInfo::default()
+                .bindings(std::slice::from_ref(&binding))
+                .push_next(&mut layout_binding_flags_create_info);
+
+            let layout = context
+                .device()
+                .create_descriptor_set_layout(&layout_create_info, None)
+                .unwrap();
+
+            let mut variable_descriptor_count_allocate_info =
+                vk::DescriptorSetVariableDescriptorCountAllocateInfo::default()
+                    .descriptor_counts(&[DESCRIPTOR_POOL_COUNT]);
+
+            let allocate_info = vk::DescriptorSetAllocateInfo::default()
+                .descriptor_pool(context.descriptor_pool)
+                .set_layouts(std::slice::from_ref(&layout))
+                .push_next(&mut variable_descriptor_count_allocate_info);
+
+            let handle = *context
+                .device()
+                .allocate_descriptor_sets(&allocate_info)
+                .unwrap()
+                .first()
+                .unwrap();
+
+            Self {
+                context,
+                layout,
+                handle,
+                images: HashMap::new(),
+            }
+        }
+    }
+
+    pub fn add_image(&mut self, name: &str, image: Image) -> &mut Self {
+        self.images.insert(
+            name.to_string(),
+            DescriptorSetImage {
+                index: 0,
+                image,
+                sampler: Sampler::new(
+                    self.context.clone(),
+                    vk::Filter::NEAREST,
+                    vk::Filter::NEAREST,
+                    vk::SamplerMipmapMode::LINEAR,
+                )
+                .unwrap(),
+            },
+        );
+
+        self.update();
+
+        self
+    }
+
+    pub fn remove_image(&mut self, name: &str) -> &mut Self {
+        self.images.remove(name);
+
+        self.update();
+
+        self
+    }
+
+    pub fn update(&mut self) {
+        let mut image_infos = Vec::new();
+
+        for (index, image) in self.images.values_mut().enumerate() {
+            image.index = index as u32;
+
+            image_infos.push(
+                vk::DescriptorImageInfo::default()
+                    .sampler(image.sampler.handle())
+                    .image_view(image.image.image_view().handle())
+                    .image_layout(vk::ImageLayout::GENERAL),
+            );
+        }
+
+        let write_descriptor_set = vk::WriteDescriptorSet::default()
+            .dst_set(self.handle)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&image_infos);
+
+        unsafe {
+            self.context
+                .device()
+                .update_descriptor_sets(std::slice::from_ref(&write_descriptor_set), &[]);
+        }
+    }
+
+    pub fn image_index_for(&self, name: &str) -> Option<u32> {
+        self.images.get(name).map(|image| image.index)
+    }
+
+    pub fn layout(&self) -> vk::DescriptorSetLayout {
+        self.layout
+    }
+
+    pub fn handle(&self) -> vk::DescriptorSet {
+        self.handle
+    }
+}
+
 #[derive(Copy, Clone)]
-pub struct AtlasRect {
+pub struct Bounds {
     pub position: IVec2,
     pub size: IVec2,
 }
 
-pub struct TaggedTextureAtlas {
-    image: Image,
-    rects: HashMap<String, AtlasRect>,
+pub struct AtlasTags {
+    image_file: String,
+    bounds: HashMap<String, Bounds>,
 }
 
-impl TaggedTextureAtlas {
-    pub fn from_file(context: Rc<Context>, file: PathBuf) -> Result<Self, ()> {
-        let mut toml_file = File::open(file).unwrap();
+impl AtlasTags {
+    pub fn new(path: PathBuf) -> Self {
+        let mut toml_file = File::open(path).unwrap();
         let mut toml_file_string = String::new();
         toml_file.read_to_string(&mut toml_file_string).unwrap();
 
         let contents = toml_file_string.parse::<Table>().unwrap();
 
-        if let Some(Value::Table(info)) = contents.get("info") {
-            let image = Image::from_file(
-                context.clone(),
-                vk::Format::R8G8B8A8_SRGB,
-                info.get("filename").unwrap().as_str().unwrap().into(),
-            )
+        let info_table = contents
+            .get("info")
+            .expect("Failed to find info table")
+            .as_table()
             .unwrap();
 
-            let mut rects = HashMap::new();
+        let tags_table = contents
+            .get("tags")
+            .expect("Failed to find tags table")
+            .as_table()
+            .unwrap();
 
-            if let Some(Value::Table(tags)) = contents.get("tags") {
-                for (key, rect) in tags
-                    .iter()
-                    .filter(|(_, value)| value.is_table())
-                    .map(|(key, value)| (key, value.as_table().unwrap()))
-                {
-                    rects.insert(
-                        key.to_string(),
-                        AtlasRect {
-                            position: IVec2::new(
-                                rect.get("x").unwrap().as_integer().unwrap() as i32,
-                                rect.get("y").unwrap().as_integer().unwrap() as i32,
-                            ),
-                            size: IVec2::new(
-                                rect.get("width").unwrap().as_integer().unwrap() as i32,
-                                rect.get("height").unwrap().as_integer().unwrap() as i32,
-                            ),
-                        },
-                    );
-                }
-            }
+        let image_file = info_table
+            .get("filename")
+            .expect("Failed to find filename value")
+            .as_str()
+            .unwrap()
+            .to_string();
 
-            println!("created tagged atlas from file with {} tags", rects.len());
+        let mut bounds = HashMap::new();
 
-            Ok(Self { image, rects })
-        } else {
-            Err(())
+        for (name, rect) in tags_table
+            .iter()
+            .filter_map(|(key, value)| value.as_table().map(|v| (key, v)))
+        {
+            bounds.insert(
+                name.clone(),
+                Bounds {
+                    position: IVec2::new(
+                        rect.get("x")
+                            .expect("x value nonexistent")
+                            .as_integer()
+                            .expect("x value isn't an integer") as i32,
+                        rect.get("y")
+                            .expect("y value nonexistent")
+                            .as_integer()
+                            .expect("y value isn't an integer") as i32,
+                    ),
+                    size: IVec2::new(
+                        rect.get("width")
+                            .expect("width value nonexistent")
+                            .as_integer()
+                            .expect("width value isn't an integer") as i32,
+                        rect.get("height")
+                            .expect("height value nonexistent")
+                            .as_integer()
+                            .expect("height value isn't an integer") as i32,
+                    ),
+                },
+            );
         }
+
+        Self { image_file, bounds }
     }
 
-    pub fn get_rect(&self, name: &str) -> Option<AtlasRect> {
-        self.rects.get(name).cloned()
+    pub fn get_bounds(&self, name: &str) -> Option<Bounds> {
+        self.bounds.get(name).cloned()
     }
 
-    pub fn image(&self) -> &Image {
-        &self.image
+    pub fn image_file(&self) -> &String {
+        &self.image_file
     }
 }
