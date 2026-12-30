@@ -69,3 +69,45 @@ impl PackedVec {
         self.data.resize(size, 0);
     }
 }
+
+pub struct Palette<T: PartialEq + Clone> {
+    values: Vec<T>,
+    data: PackedVec,
+    bit_size: usize,
+}
+
+impl<T: PartialEq + Clone> Palette<T> {
+    pub fn new(element_count: usize) -> Self {
+        Self {
+            values: Vec::new(),
+            data: PackedVec::new(element_count, 1),
+            bit_size: 1,
+        }
+    }
+
+    pub fn set(&mut self, index: usize, value: T) {
+        if let Some((idx, _)) = self
+            .values
+            .iter()
+            .enumerate()
+            .find(|&(_, val)| *val == value)
+        {
+            self.data.set(index, (idx + 1) as u16);
+        } else {
+            self.values.push(value);
+
+            if self.values.len().bit_width() as usize >= self.bit_size {
+                self.bit_size += 1;
+                self.data.resize(self.bit_size);
+            }
+
+            self.data.set(index, self.values.len() as u16);
+        }
+    }
+
+    pub fn get(&self, index: usize) -> Option<T> {
+        let index = self.data.get(index).unwrap_or(0) as usize - 1;
+
+        self.values.get(index).cloned()
+    }
+}
