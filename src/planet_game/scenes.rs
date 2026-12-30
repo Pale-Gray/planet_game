@@ -11,7 +11,7 @@ use glam::{Mat4, Vec3, camera};
 
 use crate::{
     planet_game::{
-        core::World,
+        core::{Block, BlockImplementation, World},
         positioning::{ChunkPosition, GlobalPosition, LocalPosition},
     },
     rendering::{
@@ -297,7 +297,20 @@ impl Scene for MainScene {
 
 const CHUNK_SIZE: i32 = 16;
 
+struct Thing;
+
+impl BlockImplementation for Thing {
+    fn new() -> Self
+    where
+        Self: Sized,
+    {
+        Self
+    }
+}
+
 fn generate_sphere_world(world: &mut World, sphere_radius: i32) {
+    let block = Block::new::<Thing>("solid");
+
     for x in -sphere_radius..sphere_radius {
         for y in -sphere_radius..sphere_radius {
             for z in -sphere_radius..sphere_radius {
@@ -307,7 +320,7 @@ fn generate_sphere_world(world: &mut World, sphere_radius: i32) {
                 let chunk = world.request_chunk(position.into());
 
                 if center.distance(position.into()).floor() <= sphere_radius as f32 {
-                    chunk.set_block(position.into(), "solid".to_string());
+                    chunk.set_block(position.into(), Some(&block));
                 }
             }
         }

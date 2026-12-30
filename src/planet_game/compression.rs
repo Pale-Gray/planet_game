@@ -25,6 +25,10 @@ impl PackedVec {
         self.data = new_vec.data;
     }
 
+    pub fn remove(&mut self, element_index: usize) {
+        self.set(element_index, 0);
+    }
+
     pub fn set(&mut self, element_index: usize, value: u16) {
         self.ensure_allocated();
 
@@ -85,6 +89,10 @@ impl<T: PartialEq> Palette<T> {
         }
     }
 
+    pub fn remove(&mut self, index: usize) {
+        self.data.remove(index);
+    }
+
     pub fn set(&mut self, index: usize, value: T) {
         if let Some((idx, _)) = self
             .values
@@ -96,7 +104,7 @@ impl<T: PartialEq> Palette<T> {
         } else {
             self.values.push(value);
 
-            if self.values.len().bit_width() as usize >= self.bit_size {
+            if self.values.len().bit_width() as usize > self.bit_size {
                 self.bit_size += 1;
                 self.data.resize(self.bit_size);
             }

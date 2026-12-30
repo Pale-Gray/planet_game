@@ -21,11 +21,16 @@ impl Chunk {
         }
     }
 
-    pub fn set_block(&mut self, position: LocalPosition, block_name: String) {
-        self.data.set(Self::index(position), block_name);
+    pub fn set_block(&mut self, position: LocalPosition, block: Option<&Block>) {
+        // self.data.set(Self::index(position), block_name);
+        if let Some(block) = block {
+            self.data.set(Self::index(position), block.id.clone());
+        } else {
+            self.data.remove(Self::index(position));
+        }
     }
 
-    pub fn get_block(&self, position: LocalPosition) -> Option<&String> {
+    pub fn get_block_id(&self, position: LocalPosition) -> Option<&String> {
         self.data.get(Self::index(position))
     }
 
@@ -51,10 +56,16 @@ impl World {
         &self.chunks
     }
 
+    pub fn set_block(&mut self, block: Option<&Block>, position: GlobalPosition) {
+        if let Some(chunk) = self.chunks.get_mut(&position.into()) {
+            chunk.set_block(position.into(), block);
+        }
+    }
+
     pub fn block_at(&self, position: GlobalPosition) -> Option<&String> {
         self.chunks
             .get(&position.into())?
-            .get_block(position.into())
+            .get_block_id(position.into())
     }
 
     pub fn get_chunk(&mut self, position: ChunkPosition) -> Option<&mut Chunk> {
@@ -69,5 +80,45 @@ impl World {
             self.chunks.insert(position, Chunk::new(position));
             self.chunks.get_mut(&position).unwrap()
         }
+    }
+}
+
+pub trait BlockImplementation {
+    fn new() -> Self
+    where
+        Self: Sized;
+
+    fn place(&self, world: &mut World, block: &Block, position: GlobalPosition) {
+        world.set_block(Some(block), position);
+    }
+
+    fn destroy(&self, world: &mut World, position: GlobalPosition) {
+        world.set_block(None, position);
+    }
+}
+
+pub struct Block {
+    id: String,
+    implementation: Box<dyn BlockImplementation>,
+}
+
+impl Block {
+    pub fn new<T: BlockImplementation + 'static>(id: &str) -> Self {
+        Block {
+            id: id.to_string(),
+            implementation: Box::new(T::new()),
+        }
+    }
+
+    pub fn place(&self, world: &mut World, position: GlobalPosition) {
+        self.implementation.place(world, self, position);
+    }
+
+    pub fn destroy(&self, world: &mut World, position: GlobalPosition) {
+        self.implementation.destroy(world, position);
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 }
