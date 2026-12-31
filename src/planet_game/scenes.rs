@@ -11,7 +11,7 @@ use glam::{Mat4, Vec3, camera};
 
 use crate::{
     planet_game::{
-        core::{Block, BlockImplementation, Quad, World},
+        core::{Block, BlockImplementation, Cube, Face, Quad, World},
         positioning::{ChunkPosition, GlobalPosition, LocalPosition},
     },
     rendering::{
@@ -286,6 +286,16 @@ impl BlockImplementation for Thing {
     {
         Self
     }
+
+    fn get_model_cubes(&self, cube_vec: &mut Vec<Cube>) {
+        cube_vec.push(
+            Cube::builder()
+                .with_start(Vec3::ONE / 2.0)
+                .with_end(Vec3::ONE)
+                .with_texture(Face::Top, "random_thing")
+                .build(),
+        );
+    }
 }
 
 fn generate_sphere_world(world: &mut World, sphere_radius: i32) {
@@ -326,12 +336,27 @@ fn emit_quads_from_chunk(
 
                 if world.block_at(world_position).is_some() {
                     if world.block_at(world_position + GlobalPosition::Z).is_none() {
-                        quads.push(Quad::new(
-                            (world_position + GlobalPosition::Z).into(),
-                            Vec3::Y,
-                            Vec3::X,
-                            atlas.get_bounds("random_thing").unwrap(),
-                        ));
+                        let block = Block::new::<Thing>("solid");
+                        let mut cube_vec = Vec::new();
+
+                        block.get_model_cubes(&mut cube_vec);
+
+                        for cube in cube_vec {
+                            let mut q = Vec::new();
+
+                            cube.get_quads(atlas, &mut q);
+                            for qd in q.iter_mut() {
+                                qd.moved_to(world_position.into());
+                            }
+
+                            quads.extend_from_slice(&q);
+                        }
+                        // quads.push(Quad::new(
+                        //     (world_position + GlobalPosition::Z).into(),
+                        //     Vec3::Y,
+                        //     Vec3::X,
+                        //     atlas.get_bounds("random_thing").unwrap(),
+                        // ));
                     }
 
                     if world.block_at(world_position - GlobalPosition::Z).is_none() {

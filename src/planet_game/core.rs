@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use glam::{IVec2, Vec3};
+use glam::{IVec2, Vec2, Vec3};
 
 use crate::{
     planet_game::{
@@ -34,6 +34,12 @@ impl Quad {
             texture_position: texture_location.position,
             texture_size: texture_location.size,
         }
+    }
+
+    pub fn moved_to(&mut self, position: Vec3) {
+        let pos = self.position;
+
+        self.position = pos + position;
     }
 }
 
@@ -126,6 +132,8 @@ pub trait BlockImplementation {
     fn destroy(&self, world: &mut World, position: GlobalPosition) {
         world.set_block(None, position);
     }
+
+    fn get_model_cubes(&self, cube_vec: &mut Vec<Cube>) {}
 }
 
 pub struct Block {
@@ -151,6 +159,10 @@ impl Block {
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    pub fn get_model_cubes(&self, cube_vec: &mut Vec<Cube>) {
+        self.implementation.get_model_cubes(cube_vec);
     }
 }
 
@@ -183,7 +195,7 @@ impl Default for Cube {
     fn default() -> Self {
         Self {
             start: Vec3::ZERO,
-            end: Vec3::ZERO,
+            end: Vec3::ONE,
             rotation: Vec3::ZERO,
             top_texture_name: "",
             bottom_texture_name: "",
@@ -229,15 +241,19 @@ impl Cube {
     }
 
     pub fn get_quads(&self, atlas_tags: &AtlasTags, quad_vec: &mut Vec<Quad>) {
-        //        quad_vec.push(Quad::new(
-        //            Vec3::new(self.start.x, 1.0, self.start.z),
-        //            Vec3::new(0.0, 0.0, self.end.z - self.start.z),
-        //            Vec3::new(self.end.x - self.start.x, 0.0, 0.0),
-        //            atlas_tags
-        //                .get_bounds(self.top_texture_name)
-        //                .expect(format!("no bounds for texture \"{}\"", self.top_texture_name).as_str())
-        //                .moved(IVec2::new(self.start.x.floor() as i32, 0)),
-        //        ));
+        quad_vec.push(Quad::new(
+            Vec3::new(self.start.x, self.start.y, 1.0),
+            Vec3::new(0.0, self.end.y - self.start.y, 0.0),
+            Vec3::new(self.end.x - self.start.x, 0.0, 0.0),
+            atlas_tags
+                .get_bounds(self.top_texture_name)
+                .unwrap_or_else(|| panic!("no bounds for texture {}", self.top_texture_name))
+                .moved_relative(Vec2::new(self.start.x, 1.0 - self.end.y))
+                .scaled_relative(Vec2::new(
+                    self.end.x - self.start.x,
+                    self.end.y - self.start.y,
+                )),
+        ));
     }
 }
 
@@ -301,7 +317,7 @@ impl CubeBuilder {
         self
     }
 
-    pub fn build(self) -> Cube {
-        self.cube
+    pub fn build(&self) -> Cube {
+        self.cube.clone()
     }
 }

@@ -836,22 +836,40 @@ impl AtlasBounds {
         }
     }
 
+    pub fn moved_relative(mut self, move_by: Vec2) -> Self {
+        self.position += (self.original_size.as_vec2() * move_by).as_ivec2();
+
+        self
+    }
+
+    pub fn scaled_relative(mut self, scale_by: Vec2) -> Self {
+        self.size = (self.original_size.as_vec2() * scale_by).as_ivec2();
+
+        self
+    }
+
+    pub fn scale_added_relative(mut self, scale_add_by: Vec2) -> Self {
+        self.size += (self.original_size.as_vec2() * scale_add_by).as_ivec2();
+
+        self
+    }
+
     pub fn rotated_clockwise(mut self) -> Self {
         match self.size.is_negative_mask() {
             BVec2 { x: false, y: false } => {
-                self.position.x += self.size.x;
+                self.position.x += self.original_size.x;
                 self.size.x *= -1;
             }
             BVec2 { x: true, y: false } => {
-                self.position.y += self.size.y;
+                self.position.y += self.original_size.y;
                 self.size.y *= -1;
             }
             BVec2 { x: true, y: true } => {
-                self.position.x += self.size.x;
+                self.position.x -= self.original_size.x;
                 self.size.x *= -1;
             }
             BVec2 { x: false, y: true } => {
-                self.position.y += self.size.y;
+                self.position.y -= self.original_size.y;
                 self.size.y *= -1;
             }
         }
@@ -862,19 +880,19 @@ impl AtlasBounds {
     pub fn rotated_counterclockwise(mut self) -> Self {
         match self.size.is_negative_mask() {
             BVec2 { x: false, y: false } => {
-                self.position.y += self.size.y;
+                self.position.y += self.original_size.y;
                 self.size.y *= -1;
             }
             BVec2 { x: false, y: true } => {
-                self.position.x += self.size.x;
+                self.position.x += self.original_size.x;
                 self.size.x *= -1;
             }
             BVec2 { x: true, y: true } => {
-                self.position.y += self.size.y;
+                self.position.y -= self.original_size.y;
                 self.size.y *= -1;
             }
             BVec2 { x: true, y: false } => {
-                self.position.x += self.size.x;
+                self.position.x -= self.original_size.x;
                 self.size.x *= -1;
             }
         }
