@@ -11,7 +11,7 @@ use glam::{Mat4, Vec3, camera};
 
 use crate::{
     planet_game::{
-        core::{Block, BlockImplementation, World},
+        core::{Block, BlockImplementation, Quad, World},
         positioning::{ChunkPosition, GlobalPosition, LocalPosition},
     },
     rendering::{
@@ -21,26 +21,6 @@ use crate::{
     scene::{Scene, SceneCreationState, SceneRenderState, SceneTickUpdateState, SceneUpdateState},
     sdl,
 };
-
-#[derive(Clone, Copy)]
-#[repr(C, packed)]
-struct Quad {
-    position: Vec3,
-    tangent: Vec3,
-    bitangent: Vec3,
-    texture_location: Bounds,
-}
-
-impl Quad {
-    pub fn new(position: Vec3, tangent: Vec3, bitangent: Vec3, texture_location: Bounds) -> Self {
-        Self {
-            position,
-            tangent,
-            bitangent,
-            texture_location,
-        }
-    }
-}
 
 struct Camera {
     position: Vec3,

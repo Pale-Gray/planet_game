@@ -10,7 +10,7 @@ use std::{
 };
 
 use ash::vk;
-use glam::{IVec2, IVec3};
+use glam::{BVec2, IVec2, IVec3};
 use sdl3_sys::vulkan::SDL_Vulkan_GetInstanceExtensions;
 use toml::{Table, Value};
 
@@ -822,6 +822,58 @@ impl CombinedImageSamplerDescriptorSet {
 pub struct Bounds {
     pub position: IVec2,
     pub size: IVec2,
+}
+
+impl Bounds {
+    pub fn new(position: IVec2, size: IVec2) -> Self {
+        Self { position, size }
+    }
+
+    pub fn rotated_clockwise(mut self) -> Self {
+        match self.size.is_negative_mask() {
+            BVec2 { x: false, y: false } => {
+                self.position.x += self.size.x;
+                self.size.x *= -1;
+            }
+            BVec2 { x: true, y: false } => {
+                self.position.y += self.size.y;
+                self.size.y *= -1;
+            }
+            BVec2 { x: true, y: true } => {
+                self.position.x += self.size.x;
+                self.size.x *= -1;
+            }
+            BVec2 { x: false, y: true } => {
+                self.position.y += self.size.y;
+                self.size.y *= -1;
+            }
+        }
+
+        self
+    }
+
+    pub fn rotated_counterclockwise(mut self) -> Self {
+        match self.size.is_negative_mask() {
+            BVec2 { x: false, y: false } => {
+                self.position.y += self.size.y;
+                self.size.y *= -1;
+            }
+            BVec2 { x: false, y: true } => {
+                self.position.x += self.size.x;
+                self.size.x *= -1;
+            }
+            BVec2 { x: true, y: true } => {
+                self.position.y += self.size.y;
+                self.size.y *= -1;
+            }
+            BVec2 { x: true, y: false } => {
+                self.position.x += self.size.x;
+                self.size.x *= -1;
+            }
+        }
+
+        self
+    }
 }
 
 pub struct AtlasTags {

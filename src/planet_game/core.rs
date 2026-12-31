@@ -2,17 +2,40 @@ use std::collections::HashMap;
 
 use glam::Vec3;
 
-use crate::planet_game::{
-    compression::Palette,
-    positioning::{ChunkPosition, GlobalPosition, LocalPosition},
+use crate::{
+    planet_game::{
+        compression::Palette,
+        positioning::{ChunkPosition, GlobalPosition, LocalPosition},
+    },
+    rendering::{AtlasTags, Bounds},
 };
+
+#[derive(Clone, Copy)]
+#[repr(C, packed)]
+pub struct Quad {
+    pub position: Vec3,
+    pub tangent: Vec3,
+    pub bitangent: Vec3,
+    pub texture_location: Bounds,
+}
+
+impl Quad {
+    pub fn new(position: Vec3, tangent: Vec3, bitangent: Vec3, texture_location: Bounds) -> Self {
+        Self {
+            position,
+            tangent,
+            bitangent,
+            texture_location,
+        }
+    }
+}
 
 const CHUNK_SIZE: usize = 16;
 const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 
 pub struct Chunk {
     position: ChunkPosition,
-    data: Palette<String>,
+    data: Palette<&'static str>,
 }
 
 impl Chunk {
@@ -24,16 +47,15 @@ impl Chunk {
     }
 
     pub fn set_block(&mut self, position: LocalPosition, block: Option<&Block>) {
-        // self.data.set(Self::index(position), block_name);
         if let Some(block) = block {
-            self.data.set(Self::index(position), block.id.clone());
+            self.data.set(Self::index(position), block.id);
         } else {
             self.data.remove(Self::index(position));
         }
     }
 
-    pub fn get_block_id(&self, position: LocalPosition) -> Option<&String> {
-        self.data.get(Self::index(position))
+    pub fn get_block_id(&self, position: LocalPosition) -> Option<&str> {
+        self.data.get(Self::index(position)).copied()
     }
 
     fn index(position: LocalPosition) -> usize {
@@ -64,7 +86,7 @@ impl World {
         }
     }
 
-    pub fn block_at(&self, position: GlobalPosition) -> Option<&String> {
+    pub fn block_at(&self, position: GlobalPosition) -> Option<&str> {
         self.chunks
             .get(&position.into())?
             .get_block_id(position.into())
@@ -100,14 +122,14 @@ pub trait BlockImplementation {
 }
 
 pub struct Block {
-    id: String,
+    id: &'static str,
     implementation: Box<dyn BlockImplementation>,
 }
 
 impl Block {
-    pub fn new<T: BlockImplementation + 'static>(id: &str) -> Self {
+    pub fn new<T: BlockImplementation + 'static>(id: &'static str) -> Self {
         Block {
-            id: id.to_string(),
+            id,
             implementation: Box::new(T::new()),
         }
     }
@@ -142,12 +164,12 @@ pub struct Cube {
     start: Vec3,
     end: Vec3,
     rotation: Vec3,
-    top_texture_name: String,
-    bottom_texture_name: String,
-    front_texture_name: String,
-    right_texture_name: String,
-    back_texture_name: String,
-    left_texture_name: String,
+    top_texture_name: &'static str,
+    bottom_texture_name: &'static str,
+    front_texture_name: &'static str,
+    right_texture_name: &'static str,
+    back_texture_name: &'static str,
+    left_texture_name: &'static str,
 }
 
 impl Default for Cube {
@@ -156,12 +178,12 @@ impl Default for Cube {
             start: Vec3::ZERO,
             end: Vec3::ZERO,
             rotation: Vec3::ZERO,
-            top_texture_name: String::new(),
-            bottom_texture_name: String::new(),
-            front_texture_name: String::new(),
-            right_texture_name: String::new(),
-            back_texture_name: String::new(),
-            left_texture_name: String::new(),
+            top_texture_name: "",
+            bottom_texture_name: "",
+            front_texture_name: "",
+            right_texture_name: "",
+            back_texture_name: "",
+            left_texture_name: "",
         }
     }
 }
@@ -187,17 +209,19 @@ impl Cube {
         self.rotation
     }
 
-    pub fn texture_name(&self, face: Face) -> String {
+    pub fn texture_name(&self, face: Face) -> &'static str {
         match face {
-            Face::Top => self.top_texture_name.clone(),
-            Face::Bottom => self.bottom_texture_name.clone(),
-            Face::Front => self.front_texture_name.clone(),
-            Face::Right => self.right_texture_name.clone(),
-            Face::Back => self.back_texture_name.clone(),
-            Face::Left => self.left_texture_name.clone(),
-            _ => String::new(),
+            Face::Top => self.top_texture_name,
+            Face::Bottom => self.bottom_texture_name,
+            Face::Front => self.front_texture_name,
+            Face::Right => self.right_texture_name,
+            Face::Back => self.back_texture_name,
+            Face::Left => self.left_texture_name,
+            _ => "",
         }
     }
+
+    pub fn get_quads(&self, atlas_tags: &AtlasTags, quad_vec: &mut Vec<Quad>) {}
 }
 
 pub struct CubeBuilder {
@@ -229,38 +253,38 @@ impl CubeBuilder {
         self
     }
 
-    pub fn with_texture(&mut self, face: Face, name: &str) -> &mut Self {
+    pub fn with_texture(&mut self, face: Face, name: &'static str) -> &mut Self {
         match face {
-            Face::Top => self.cube.top_texture_name = name.to_string(),
-            Face::Bottom => self.cube.top_texture_name = name.to_string(),
-            Face::Front => self.cube.front_texture_name = name.to_string(),
-            Face::Right => self.cube.right_texture_name = name.to_string(),
-            Face::Back => self.cube.back_texture_name = name.to_string(),
-            Face::Left => self.cube.left_texture_name = name.to_string(),
+            Face::Top => self.cube.top_texture_name = name,
+            Face::Bottom => self.cube.top_texture_name = name,
+            Face::Front => self.cube.front_texture_name = name,
+            Face::Right => self.cube.right_texture_name = name,
+            Face::Back => self.cube.back_texture_name = name,
+            Face::Left => self.cube.left_texture_name = name,
             Face::All => {
-                self.cube.top_texture_name = name.to_string();
-                self.cube.bottom_texture_name = name.to_string();
-                self.cube.front_texture_name = name.to_string();
-                self.cube.right_texture_name = name.to_string();
-                self.cube.back_texture_name = name.to_string();
-                self.cube.left_texture_name = name.to_string();
+                self.cube.top_texture_name = name;
+                self.cube.bottom_texture_name = name;
+                self.cube.front_texture_name = name;
+                self.cube.right_texture_name = name;
+                self.cube.back_texture_name = name;
+                self.cube.left_texture_name = name;
             }
             Face::Sides => {
-                self.cube.front_texture_name = name.to_string();
-                self.cube.right_texture_name = name.to_string();
-                self.cube.back_texture_name = name.to_string();
-                self.cube.left_texture_name = name.to_string();
+                self.cube.front_texture_name = name;
+                self.cube.right_texture_name = name;
+                self.cube.back_texture_name = name;
+                self.cube.left_texture_name = name;
             }
             Face::TopAndBottom => {
-                self.cube.top_texture_name = name.to_string();
-                self.cube.bottom_texture_name = name.to_string();
+                self.cube.top_texture_name = name;
+                self.cube.bottom_texture_name = name;
             }
         }
 
         self
     }
 
-    pub fn build(&self) -> Cube {
-        self.cube.clone()
+    pub fn build(self) -> Cube {
+        self.cube
     }
 }
