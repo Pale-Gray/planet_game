@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use glam::Vec3;
+
 use crate::planet_game::{
     compression::Palette,
     positioning::{ChunkPosition, GlobalPosition, LocalPosition},
@@ -120,5 +122,145 @@ impl Block {
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+}
+
+pub enum Face {
+    Top,
+    Bottom,
+    Front,
+    Right,
+    Back,
+    Left,
+    All,
+    Sides,
+    TopAndBottom,
+}
+
+#[derive(Clone)]
+pub struct Cube {
+    start: Vec3,
+    end: Vec3,
+    rotation: Vec3,
+    top_texture_name: String,
+    bottom_texture_name: String,
+    front_texture_name: String,
+    right_texture_name: String,
+    back_texture_name: String,
+    left_texture_name: String,
+}
+
+impl Default for Cube {
+    fn default() -> Self {
+        Self {
+            start: Vec3::ZERO,
+            end: Vec3::ZERO,
+            rotation: Vec3::ZERO,
+            top_texture_name: String::new(),
+            bottom_texture_name: String::new(),
+            front_texture_name: String::new(),
+            right_texture_name: String::new(),
+            back_texture_name: String::new(),
+            left_texture_name: String::new(),
+        }
+    }
+}
+
+impl Cube {
+    pub fn builder() -> CubeBuilder {
+        CubeBuilder::new()
+    }
+
+    pub fn builder_from_cube(cube: &Cube) -> CubeBuilder {
+        CubeBuilder { cube: cube.clone() }
+    }
+
+    pub fn start(&self) -> Vec3 {
+        self.start
+    }
+
+    pub fn end(&self) -> Vec3 {
+        self.end
+    }
+
+    pub fn rotation(&self) -> Vec3 {
+        self.rotation
+    }
+
+    pub fn texture_name(&self, face: Face) -> String {
+        match face {
+            Face::Top => self.top_texture_name.clone(),
+            Face::Bottom => self.bottom_texture_name.clone(),
+            Face::Front => self.front_texture_name.clone(),
+            Face::Right => self.right_texture_name.clone(),
+            Face::Back => self.back_texture_name.clone(),
+            Face::Left => self.left_texture_name.clone(),
+            _ => String::new(),
+        }
+    }
+}
+
+pub struct CubeBuilder {
+    cube: Cube,
+}
+
+impl CubeBuilder {
+    fn new() -> Self {
+        Self {
+            cube: Cube::default(),
+        }
+    }
+
+    pub fn with_start(&mut self, start: Vec3) -> &mut Self {
+        self.cube.start = start;
+
+        self
+    }
+
+    pub fn with_end(&mut self, end: Vec3) -> &mut Self {
+        self.cube.end = end;
+
+        self
+    }
+
+    pub fn with_rotation(&mut self, rotation: Vec3) -> &mut Self {
+        self.cube.rotation = rotation;
+
+        self
+    }
+
+    pub fn with_texture(&mut self, face: Face, name: &str) -> &mut Self {
+        match face {
+            Face::Top => self.cube.top_texture_name = name.to_string(),
+            Face::Bottom => self.cube.top_texture_name = name.to_string(),
+            Face::Front => self.cube.front_texture_name = name.to_string(),
+            Face::Right => self.cube.right_texture_name = name.to_string(),
+            Face::Back => self.cube.back_texture_name = name.to_string(),
+            Face::Left => self.cube.left_texture_name = name.to_string(),
+            Face::All => {
+                self.cube.top_texture_name = name.to_string();
+                self.cube.bottom_texture_name = name.to_string();
+                self.cube.front_texture_name = name.to_string();
+                self.cube.right_texture_name = name.to_string();
+                self.cube.back_texture_name = name.to_string();
+                self.cube.left_texture_name = name.to_string();
+            }
+            Face::Sides => {
+                self.cube.front_texture_name = name.to_string();
+                self.cube.right_texture_name = name.to_string();
+                self.cube.back_texture_name = name.to_string();
+                self.cube.left_texture_name = name.to_string();
+            }
+            Face::TopAndBottom => {
+                self.cube.top_texture_name = name.to_string();
+                self.cube.bottom_texture_name = name.to_string();
+            }
+        }
+
+        self
+    }
+
+    pub fn build(&self) -> Cube {
+        self.cube.clone()
     }
 }
