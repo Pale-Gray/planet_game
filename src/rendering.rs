@@ -10,7 +10,7 @@ use std::{
 };
 
 use ash::vk;
-use glam::{BVec2, IVec2, IVec3};
+use glam::{BVec2, IVec2, IVec3, Vec2};
 use sdl3_sys::vulkan::SDL_Vulkan_GetInstanceExtensions;
 use toml::{Table, Value};
 
@@ -819,14 +819,21 @@ impl CombinedImageSamplerDescriptorSet {
 }
 
 #[derive(Copy, Clone)]
-pub struct Bounds {
+pub struct AtlasBounds {
+    pub original_position: IVec2,
+    pub original_size: IVec2,
     pub position: IVec2,
     pub size: IVec2,
 }
 
-impl Bounds {
+impl AtlasBounds {
     pub fn new(position: IVec2, size: IVec2) -> Self {
-        Self { position, size }
+        Self {
+            original_position: position,
+            original_size: size,
+            position,
+            size,
+        }
     }
 
     pub fn rotated_clockwise(mut self) -> Self {
@@ -878,7 +885,7 @@ impl Bounds {
 
 pub struct AtlasTags {
     image_file: String,
-    bounds: HashMap<String, Bounds>,
+    bounds: HashMap<String, AtlasBounds>,
 }
 
 impl AtlasTags {
@@ -916,8 +923,8 @@ impl AtlasTags {
         {
             bounds.insert(
                 name.clone(),
-                Bounds {
-                    position: IVec2::new(
+                AtlasBounds::new(
+                    IVec2::new(
                         rect.get("x")
                             .expect("x value nonexistent")
                             .as_integer()
@@ -927,7 +934,7 @@ impl AtlasTags {
                             .as_integer()
                             .expect("y value isn't an integer") as i32,
                     ),
-                    size: IVec2::new(
+                    IVec2::new(
                         rect.get("width")
                             .expect("width value nonexistent")
                             .as_integer()
@@ -937,14 +944,14 @@ impl AtlasTags {
                             .as_integer()
                             .expect("height value isn't an integer") as i32,
                     ),
-                },
+                ),
             );
         }
 
         Self { image_file, bounds }
     }
 
-    pub fn get_bounds(&self, name: &str) -> Option<Bounds> {
+    pub fn get_bounds(&self, name: &str) -> Option<AtlasBounds> {
         self.bounds.get(name).cloned()
     }
 

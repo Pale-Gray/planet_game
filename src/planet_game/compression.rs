@@ -17,7 +17,7 @@ impl PackedVec {
         let mut new_vec = PackedVec::new(self.element_count, bit_size);
 
         for index in 0..self.element_count {
-            new_vec.set(index as usize, self.get(index).unwrap_or(0));
+            new_vec.set(index, self.get(index).unwrap_or(0));
         }
 
         self.element_count = new_vec.element_count;

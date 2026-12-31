@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use glam::Vec3;
+use glam::{IVec2, Vec3};
 
 use crate::{
     planet_game::{
         compression::Palette,
         positioning::{ChunkPosition, GlobalPosition, LocalPosition},
     },
-    rendering::{AtlasTags, Bounds},
+    rendering::{AtlasBounds, AtlasTags},
 };
 
 #[derive(Clone, Copy)]
@@ -16,16 +16,23 @@ pub struct Quad {
     pub position: Vec3,
     pub tangent: Vec3,
     pub bitangent: Vec3,
-    pub texture_location: Bounds,
+    pub texture_position: IVec2,
+    pub texture_size: IVec2,
 }
 
 impl Quad {
-    pub fn new(position: Vec3, tangent: Vec3, bitangent: Vec3, texture_location: Bounds) -> Self {
+    pub fn new(
+        position: Vec3,
+        tangent: Vec3,
+        bitangent: Vec3,
+        texture_location: AtlasBounds,
+    ) -> Self {
         Self {
             position,
             tangent,
             bitangent,
-            texture_location,
+            texture_position: texture_location.position,
+            texture_size: texture_location.size,
         }
     }
 }
@@ -221,7 +228,17 @@ impl Cube {
         }
     }
 
-    pub fn get_quads(&self, atlas_tags: &AtlasTags, quad_vec: &mut Vec<Quad>) {}
+    pub fn get_quads(&self, atlas_tags: &AtlasTags, quad_vec: &mut Vec<Quad>) {
+        //        quad_vec.push(Quad::new(
+        //            Vec3::new(self.start.x, 1.0, self.start.z),
+        //            Vec3::new(0.0, 0.0, self.end.z - self.start.z),
+        //            Vec3::new(self.end.x - self.start.x, 0.0, 0.0),
+        //            atlas_tags
+        //                .get_bounds(self.top_texture_name)
+        //                .expect(format!("no bounds for texture \"{}\"", self.top_texture_name).as_str())
+        //                .moved(IVec2::new(self.start.x.floor() as i32, 0)),
+        //        ));
+    }
 }
 
 pub struct CubeBuilder {

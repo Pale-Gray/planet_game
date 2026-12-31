@@ -15,7 +15,7 @@ use crate::{
         positioning::{ChunkPosition, GlobalPosition, LocalPosition},
     },
     rendering::{
-        AtlasTags, Bounds, CombinedImageSamplerDescriptorSet,
+        AtlasTags, CombinedImageSamplerDescriptorSet,
         vulkan::{Buffer, GraphicsPipeline, Image, ShaderModule},
     },
     scene::{Scene, SceneCreationState, SceneRenderState, SceneTickUpdateState, SceneUpdateState},
