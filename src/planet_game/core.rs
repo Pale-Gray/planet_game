@@ -69,6 +69,7 @@ pub struct Quad {
     pub position: Vec3,
     pub tangent: Vec3,
     pub bitangent: Vec3,
+    pub rotation_state: i32,
     pub texture_position: IVec2,
     pub texture_size: IVec2,
 }
@@ -84,6 +85,7 @@ impl Quad {
             position,
             tangent,
             bitangent,
+            rotation_state: texture_location.rotation_state as i32,
             texture_position: texture_location.position,
             texture_size: texture_location.size,
         }
@@ -392,7 +394,7 @@ impl Cube {
                         self.end.x - self.start.x,
                         self.end.y - self.start.y,
                     ))
-                    .rotated_clockwise(),
+                    .rotated_clockwise_times(rand::random_range(0..=5)),
             ),
             // bottom quad
             Quad::new(

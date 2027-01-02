@@ -289,8 +289,8 @@ impl BlockImplementation for Thing {
 
     fn get_model_cubes(&self) -> Vec<Cube> {
         [Cube::builder()
-            .with_start(Vec3::new(0.25, 0.25, 0.25))
-            .with_end(Vec3::new(0.75, 0.75, 0.75))
+            .with_start(Vec3::ZERO)
+            .with_end(Vec3::ONE)
             .with_texture(Face::All, "random_thing")
             .build()]
         .into_iter()

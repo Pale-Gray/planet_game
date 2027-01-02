@@ -818,8 +818,15 @@ impl CombinedImageSamplerDescriptorSet {
     }
 }
 
+const ROTATION_STATE_NONE: i8 = 0;
+const ROTATION_STATE_CW_ONCE: i8 = 1;
+const ROTATION_STATE_CW_TWICE: i8 = 2;
+const ROTATION_STATE_CW_THRICE: i8 = 3;
+const ROTATION_MASK: i8 = 3;
+
 #[derive(Copy, Clone)]
 pub struct AtlasBounds {
+    pub rotation_state: i8,
     pub original_position: IVec2,
     pub original_size: IVec2,
     pub position: IVec2,
@@ -829,6 +836,7 @@ pub struct AtlasBounds {
 impl AtlasBounds {
     pub fn new(position: IVec2, size: IVec2) -> Self {
         Self {
+            rotation_state: 0,
             original_position: position,
             original_size: size,
             position,
@@ -854,61 +862,43 @@ impl AtlasBounds {
         self
     }
 
-    pub fn rotated_clockwise_new(mut self) -> Self {
-        match self.size.is_negative_mask() {
-            BVec2 { x: false, y: false } => {
-                self.position.y = self.position.x;
-                self.position.x = self.original_size.x;
-                self.size.y *= -1;
+    pub fn rotated_clockwise_times(mut self, times: usize) -> Self {
+        let mut thing = self;
+
+        for _ in 0..(times as i8 & ROTATION_MASK) {
+            thing = thing.rotated_clockwise();
+        }
+
+        thing
+    }
+
+    pub fn rotated_clockwise(mut self) -> Self {
+        match self.rotation_state {
+            ROTATION_STATE_NONE => {
+                let y = self.position.y;
+                self.position.y = self.original_size.y - self.position.x;
+                self.position.x = y;
+            }
+            ROTATION_STATE_CW_ONCE => {
+                let x = self.position.x;
+                self.position.x = self.position.y;
+                self.position.y = self.original_size.y - x;
+            }
+            ROTATION_STATE_CW_TWICE => {
+                let y = self.position.y;
+                self.position.y = self.original_size.y - self.position.x;
+                self.position.x = y;
+            }
+            ROTATION_STATE_CW_THRICE => {
+                let x = self.position.x;
+                self.position.x = self.position.y;
+                self.position.y = self.original_size.y - x;
             }
             _ => (),
         }
 
-        self
-    }
-
-    pub fn rotated_clockwise(mut self) -> Self {
-        match self.size.is_negative_mask() {
-            BVec2 { x: false, y: false } => {
-                self.position.x += self.original_size.x;
-                self.size.x *= -1;
-            }
-            BVec2 { x: true, y: false } => {
-                self.position.y += self.original_size.y;
-                self.size.y *= -1;
-            }
-            BVec2 { x: true, y: true } => {
-                self.position.x -= self.original_size.x;
-                self.size.x *= -1;
-            }
-            BVec2 { x: false, y: true } => {
-                self.position.y -= self.original_size.y;
-                self.size.y *= -1;
-            }
-        }
-
-        self
-    }
-
-    pub fn rotated_counterclockwise(mut self) -> Self {
-        match self.size.is_negative_mask() {
-            BVec2 { x: false, y: false } => {
-                self.position.y += self.original_size.y;
-                self.size.y *= -1;
-            }
-            BVec2 { x: false, y: true } => {
-                self.position.x += self.original_size.x;
-                self.size.x *= -1;
-            }
-            BVec2 { x: true, y: true } => {
-                self.position.y -= self.original_size.y;
-                self.size.y *= -1;
-            }
-            BVec2 { x: true, y: false } => {
-                self.position.x -= self.original_size.x;
-                self.size.x *= -1;
-            }
-        }
+        std::mem::swap(&mut self.size.x, &mut self.size.y);
+        self.rotation_state = (self.rotation_state + 1) & ROTATION_MASK;
 
         self
     }

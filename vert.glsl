@@ -4,6 +4,7 @@
 #extension GL_EXT_scalar_block_layout : require
 
 struct TextureLocation {
+    int rotation_state;
     ivec2 position;
     ivec2 size;
 };
@@ -31,6 +32,7 @@ layout (push_constant, scalar) uniform push_constants {
     ShaderData data;
 };
 
+// note: this is clockwise
 vec2 size_multipliers[] = vec2[] (
     vec2(0.0, 1.0),
     vec2(1.0, 1.0),
@@ -51,13 +53,44 @@ vec3 emit_vertex_from_rect(Rect rect) {
     return vec3(position + tangent + bitangent);
 }
 
-ivec2 uv_multipliers[] = ivec2[] (
-    ivec2(0, 0),
-    ivec2(1, 0),
-    ivec2(1, 1),
-    ivec2(1, 1),
-    ivec2(0, 1),
-    ivec2(0, 0)
+// note: clockwise from top left
+ivec2 uv_multipliers[][6] = ivec2[][6] (
+    // rotation state none
+    ivec2[6] (
+        ivec2(0, 0),
+        ivec2(1, 0),
+        ivec2(1, 1),
+        ivec2(1, 1),
+        ivec2(0, 1),
+        ivec2(0, 0)
+    ),
+    // rotation state clockwise once
+    ivec2[6] (
+        ivec2(0, 0),
+        ivec2(0, -1),
+        ivec2(1, -1),
+        ivec2(1, -1),
+        ivec2(1, 0),
+        ivec2(0, 0)
+    ),
+    // rotation state clockwise twice
+    ivec2[6] (
+        ivec2(0, 0),
+        ivec2(-1, 0),
+        ivec2(-1, -1),
+        ivec2(-1, -1),
+        ivec2(0, -1),
+        ivec2(0, 0)
+    ),
+    // rotation state clockwise thrice
+    ivec2[6] (
+        ivec2(0, 0),
+        ivec2(0, 1),
+        ivec2(-1, 1),
+        ivec2(-1, 1),
+        ivec2(-1, 0),
+        ivec2(0, 0)
+    )
 );
 
 vec2 emit_uv_from_rect(Rect rect) {
@@ -65,7 +98,7 @@ vec2 emit_uv_from_rect(Rect rect) {
     
     TextureLocation texture_location = rect.texture_location;
     
-    return vec2(ivec2(texture_location.position + (texture_location.size * uv_multipliers[index])));
+    return vec2(ivec2(texture_location.position + (texture_location.size * uv_multipliers[rect.texture_location.rotation_state][index])));
 }
 
 mat3 world_to_lh = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
