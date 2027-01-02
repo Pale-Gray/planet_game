@@ -3,14 +3,14 @@ mod core;
 mod positioning;
 mod scenes;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use ash::vk;
 use glam::Vec2;
 
 use crate::{
     input::InputState,
-    planet_game::scenes::MainScene,
+    planet_game::{core::Block, scenes::MainScene},
     rendering::{
         Context, Rendergraph,
         vulkan::{Fence, Semaphore, Swapchain},
@@ -21,7 +21,17 @@ use crate::{
     sdl::{self},
 };
 
-pub struct SharedState {}
+pub struct SharedState {
+    pub blocks: HashMap<&'static str, Block>,
+}
+
+impl SharedState {
+    pub fn new() -> Self {
+        Self {
+            blocks: HashMap::new(),
+        }
+    }
+}
 
 pub struct PlanetGame {
     window: sdl::Window,
@@ -35,6 +45,7 @@ pub struct PlanetGame {
     rendergraph: Rendergraph,
     sdl_context: sdl::Context,
     graphics_context: Rc<Context>,
+    shared_state: SharedState,
 }
 
 const TICK_DELTA_TIME: f64 = 1.0 / 30.0;
@@ -57,8 +68,10 @@ impl PlanetGame {
         let graphics_context = Context::from_window(&window).unwrap();
         let swapchain = Swapchain::new(graphics_context.clone()).unwrap();
         let input_state = InputState::new();
+        let mut shared_state = SharedState::new();
         let mut scene_state = SceneState::new();
         scene_state.change_scene::<MainScene>(SceneCreationState {
+            shared_state: &mut shared_state,
             context: &graphics_context,
             swapchain: &swapchain,
         });
@@ -83,6 +96,7 @@ impl PlanetGame {
             fence,
             image_acquired_semaphore,
             render_complete_semaphores,
+            shared_state,
         }
     }
 
@@ -192,6 +206,7 @@ impl PlanetGame {
 
                 // call tick update on scene
                 self.scene_state.tick_update_scene(SceneTickUpdateState {
+                    shared_state: &mut self.shared_state,
                     input_state: &self.input_state,
                     window_size: self.window.pixel_size().unwrap(),
                     delta_time: TICK_DELTA_TIME,
@@ -200,6 +215,7 @@ impl PlanetGame {
 
             // call update on scene
             self.scene_state.update_scene(SceneUpdateState {
+                shared_state: &mut self.shared_state,
                 input_state: &self.input_state,
                 sdl_context: &self.sdl_context,
                 window: &self.window,
@@ -229,6 +245,7 @@ impl PlanetGame {
                     self.rendergraph.start();
 
                     self.scene_state.render_scene_frame(SceneRenderState {
+                        shared_state: &mut self.shared_state,
                         rendergraph: &mut self.rendergraph,
                         swapchain_image,
                         swapchain_depth_image,

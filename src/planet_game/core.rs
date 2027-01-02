@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt::Display};
 
 use glam::{IVec2, Vec2, Vec3};
 
@@ -9,6 +9,59 @@ use crate::{
     },
     rendering::{AtlasBounds, AtlasTags},
 };
+
+#[derive(Clone, Copy)]
+pub enum AbsoluteDirection {
+    Up,
+    Down,
+    Front,
+    Back,
+    Left,
+    Right,
+    Other,
+}
+
+impl Display for AbsoluteDirection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self {
+            Self::Up => write!(f, "Up"),
+            Self::Down => write!(f, "Down"),
+            Self::Left => write!(f, "Left"),
+            Self::Right => write!(f, "Right"),
+            Self::Back => write!(f, "Back"),
+            Self::Front => write!(f, "Front"),
+            Self::Other => write!(f, "Other"),
+        }
+    }
+}
+
+impl From<AbsoluteDirection> for Vec3 {
+    fn from(dir: AbsoluteDirection) -> Self {
+        match dir {
+            AbsoluteDirection::Up => Vec3::Z,
+            AbsoluteDirection::Down => Vec3::NEG_Z,
+            AbsoluteDirection::Back => Vec3::Y,
+            AbsoluteDirection::Front => Vec3::NEG_Y,
+            AbsoluteDirection::Left => Vec3::NEG_X,
+            AbsoluteDirection::Right => Vec3::X,
+            AbsoluteDirection::Other => Vec3::ZERO,
+        }
+    }
+}
+
+impl From<Vec3> for AbsoluteDirection {
+    fn from(vec: Vec3) -> Self {
+        match vec {
+            Vec3::X => Self::Right,
+            Vec3::Y => Self::Back,
+            Vec3::Z => Self::Up,
+            Vec3::NEG_X => Self::Left,
+            Vec3::NEG_Y => Self::Front,
+            Vec3::NEG_Z => Self::Down,
+            _ => Self::Other,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 #[repr(C, packed)]
@@ -36,10 +89,28 @@ impl Quad {
         }
     }
 
-    pub fn moved_to(&mut self, position: Vec3) {
+    pub fn moved_to(mut self, position: Vec3) -> Self {
         let pos = self.position;
 
         self.position = pos + position;
+
+        self
+    }
+
+    pub fn normal(&self) -> Vec3 {
+        self.bitangent.normalize().cross(self.tangent.normalize())
+    }
+
+    pub fn is_along_direction_plane(&self, direction: AbsoluteDirection) -> bool {
+        match direction {
+            AbsoluteDirection::Up => self.position.z == 1.0 && self.normal() == Vec3::Z,
+            AbsoluteDirection::Down => self.position.z == 0.0 && self.normal() == Vec3::NEG_Z,
+            AbsoluteDirection::Right => self.position.x == 1.0 && self.normal() == Vec3::X,
+            AbsoluteDirection::Left => self.position.x == 0.0 && self.normal() == Vec3::NEG_X,
+            AbsoluteDirection::Back => self.position.y == 1.0 && self.normal() == Vec3::Y,
+            AbsoluteDirection::Front => self.position.y == 0.0 && self.normal() == Vec3::NEG_Y,
+            _ => false,
+        }
     }
 }
 
@@ -133,7 +204,9 @@ pub trait BlockImplementation {
         world.set_block(None, position);
     }
 
-    fn get_model_cubes(&self, cube_vec: &mut Vec<Cube>) {}
+    fn get_model_cubes(&self) -> Vec<Cube> {
+        Vec::new()
+    }
 }
 
 pub struct Block {
@@ -161,8 +234,8 @@ impl Block {
         &self.id
     }
 
-    pub fn get_model_cubes(&self, cube_vec: &mut Vec<Cube>) {
-        self.implementation.get_model_cubes(cube_vec);
+    pub fn get_model_cubes(&self) -> Vec<Cube> {
+        self.implementation.get_model_cubes()
     }
 }
 
@@ -216,6 +289,14 @@ impl Cube {
         CubeBuilder { cube: cube.clone() }
     }
 
+    pub fn position(&self) -> Vec3 {
+        self.start
+    }
+
+    pub fn size(&self) -> Vec3 {
+        (self.end - self.start).abs()
+    }
+
     pub fn start(&self) -> Vec3 {
         self.start
     }
@@ -240,20 +321,96 @@ impl Cube {
         }
     }
 
-    pub fn get_quads(&self, atlas_tags: &AtlasTags, quad_vec: &mut Vec<Quad>) {
-        quad_vec.push(Quad::new(
-            Vec3::new(self.start.x, self.start.y, 1.0),
-            Vec3::new(0.0, self.end.y - self.start.y, 0.0),
-            Vec3::new(self.end.x - self.start.x, 0.0, 0.0),
-            atlas_tags
-                .get_bounds(self.top_texture_name)
-                .unwrap_or_else(|| panic!("no bounds for texture {}", self.top_texture_name))
-                .moved_relative(Vec2::new(self.start.x, 1.0 - self.end.y))
-                .scaled_relative(Vec2::new(
-                    self.end.x - self.start.x,
-                    self.end.y - self.start.y,
-                )),
-        ));
+    pub fn get_quads(&self, atlas_tags: &AtlasTags) -> Vec<Quad> {
+        [
+            // front quad
+            Quad::new(
+                Vec3::new(self.start.x, self.start.y, self.start.z),
+                Vec3::new(0.0, 0.0, self.end.z - self.start.z),
+                Vec3::new(self.end.x - self.start.x, 0.0, 0.0),
+                atlas_tags
+                    .get_bounds(self.front_texture_name)
+                    .unwrap()
+                    .moved_relative(Vec2::new(self.start.x, 1.0 - self.end.z))
+                    .scaled_relative(Vec2::new(
+                        self.end.x - self.start.x,
+                        self.end.z - self.start.z,
+                    )),
+            ),
+            // right quad
+            Quad::new(
+                Vec3::new(self.end.x, self.start.y, self.start.z),
+                Vec3::new(0.0, 0.0, self.end.z - self.start.z),
+                Vec3::new(0.0, self.end.y - self.start.y, 0.0),
+                atlas_tags
+                    .get_bounds(self.right_texture_name)
+                    .unwrap()
+                    .moved_relative(Vec2::new(self.start.y, 1.0 - self.end.z))
+                    .scaled_relative(Vec2::new(
+                        self.end.y - self.start.y,
+                        self.end.z - self.start.z,
+                    )),
+            ),
+            // back quad
+            Quad::new(
+                Vec3::new(self.end.x, self.end.y, self.start.z),
+                Vec3::new(0.0, 0.0, self.end.z - self.start.z),
+                Vec3::new(-(self.end.x - self.start.x), 0.0, 0.0),
+                atlas_tags
+                    .get_bounds(self.back_texture_name)
+                    .unwrap()
+                    .moved_relative(Vec2::new(1.0 - self.end.x, 1.0 - self.end.z))
+                    .scaled_relative(Vec2::new(
+                        self.end.y - self.start.y,
+                        self.end.z - self.start.z,
+                    )),
+            ),
+            // left quad
+            Quad::new(
+                Vec3::new(self.start.x, self.end.y, self.start.z),
+                Vec3::new(0.0, 0.0, self.end.z - self.start.z),
+                Vec3::new(0.0, -(self.end.y - self.start.y), 0.0),
+                atlas_tags
+                    .get_bounds(self.left_texture_name)
+                    .unwrap()
+                    .moved_relative(Vec2::new(1.0 - self.end.y, 1.0 - self.end.z))
+                    .scaled_relative(Vec2::new(
+                        self.end.y - self.start.y,
+                        self.end.z - self.start.z,
+                    )),
+            ),
+            // top quad
+            Quad::new(
+                Vec3::new(self.start.x, self.start.y, self.end.z),
+                Vec3::new(0.0, self.end.y - self.start.y, 0.0),
+                Vec3::new(self.end.x - self.start.x, 0.0, 0.0),
+                atlas_tags
+                    .get_bounds(self.top_texture_name)
+                    .unwrap()
+                    .moved_relative(Vec2::new(self.start.x, 1.0 - self.end.y))
+                    .scaled_relative(Vec2::new(
+                        self.end.x - self.start.x,
+                        self.end.y - self.start.y,
+                    ))
+                    .rotated_clockwise(),
+            ),
+            // bottom quad
+            Quad::new(
+                Vec3::new(self.start.x, self.end.y, self.start.z),
+                Vec3::new(0.0, -(self.end.y - self.start.y), 0.0),
+                Vec3::new(self.end.x - self.start.x, 0.0, 0.0),
+                atlas_tags
+                    .get_bounds(self.bottom_texture_name)
+                    .unwrap()
+                    .moved_relative(Vec2::new(self.start.x, self.start.y))
+                    .scaled_relative(Vec2::new(
+                        self.end.x - self.start.x,
+                        self.end.y - self.start.y,
+                    )),
+            ),
+        ]
+        .into_iter()
+        .collect()
     }
 }
 

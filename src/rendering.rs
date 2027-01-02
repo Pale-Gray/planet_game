@@ -854,6 +854,19 @@ impl AtlasBounds {
         self
     }
 
+    pub fn rotated_clockwise_new(mut self) -> Self {
+        match self.size.is_negative_mask() {
+            BVec2 { x: false, y: false } => {
+                self.position.y = self.position.x;
+                self.position.x = self.original_size.x;
+                self.size.y *= -1;
+            }
+            _ => (),
+        }
+
+        self
+    }
+
     pub fn rotated_clockwise(mut self) -> Self {
         match self.size.is_negative_mask() {
             BVec2 { x: false, y: false } => {

@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use crate::{
     input::InputState,
+    planet_game::SharedState,
     rendering::{
         Context, Rendergraph,
         vulkan::{Image, Swapchain},
@@ -12,15 +13,18 @@ use crate::{
 pub struct SceneCreationState<'a> {
     pub context: &'a Rc<Context>,
     pub swapchain: &'a Swapchain,
+    pub shared_state: &'a mut SharedState,
 }
 
 pub struct SceneTickUpdateState<'a> {
+    pub shared_state: &'a mut SharedState,
     pub input_state: &'a InputState,
     pub window_size: (i32, i32),
     pub delta_time: f64,
 }
 
 pub struct SceneUpdateState<'a> {
+    pub shared_state: &'a mut SharedState,
     pub input_state: &'a InputState,
     pub sdl_context: &'a sdl::Context,
     pub window: &'a sdl::Window,
@@ -29,6 +33,7 @@ pub struct SceneUpdateState<'a> {
 }
 
 pub struct SceneRenderState<'a> {
+    pub shared_state: &'a mut SharedState,
     pub rendergraph: &'a mut Rendergraph,
     pub swapchain_image: &'a mut Image,
     pub swapchain_depth_image: &'a mut Image,
